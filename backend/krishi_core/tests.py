@@ -1628,3 +1628,22 @@ class ExpenseOrderTests(TestCase):
         data = c.get(f"/api/expenses?farm={farm.id}").data
         rows = data.get("results", data) if isinstance(data, dict) else data
         self.assertEqual([r["label"] for r in rows], ["second", "first"])
+
+
+class HealthGeminiStatusTests(TestCase):
+    def test_health_reports_model_status_without_secrets(self):
+        from krishi_core.services.ai_engine import gemini_client
+
+        class Busy:
+            status_code = 503
+            def json(self):
+                return {"error": {"status": "UNAVAILABLE", "message": "busy"}}
+
+        with self.settings(GEMINI_API_KEY="secret-test-key"), patch.object(gemini_client.requests, "post", return_value=Busy()), \
+                patch.object(gemini_client.time, "sleep"):
+            self.assertEqual(gemini_client.gemini_generate("q"), (None, None))
+        res = APIClient().get("/api/health")
+        last = res.data["gemini"]["last"]
+        self.assertTrue(last)
+        self.assertTrue(all(v["code"] == 503 and v["status"] == "UNAVAILABLE" for v in last.values()))
+        self.assertNotIn("secret-test-key", str(res.data))
