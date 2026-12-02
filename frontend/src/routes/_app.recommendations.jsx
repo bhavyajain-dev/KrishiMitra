@@ -106,6 +106,9 @@ export function RecommendationsView() {
   const { activeFarmId, activeFarm, postScoped, fetchScoped, token, isLoading: isAppLoading } = useAppData();
   const [results, setResults] = useState(null);
   const [llmSummary, setLlmSummary] = useState(null);
+  // "ai" only when Gemini wrote the summary in this session; a saved or
+  // rule-built summary is not labelled as AI.
+  const [summarySource, setSummarySource] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState(null);
@@ -124,6 +127,7 @@ export function RecommendationsView() {
       if (latest?.cropOptions?.length) {
         setResults(latest.cropOptions);
         setLlmSummary(latest.llmSummary || null);
+        setSummarySource(null);
       } else {
         setResults(null);
         setLlmSummary(null);
@@ -196,6 +200,7 @@ export function RecommendationsView() {
       const data = await res.json();
       const recs = data.recommendations || [];
       const summary = data.llm_summary || null;
+      setSummarySource(data.summarySource || null);
 
       setResults(recs);
       setLlmSummary(summary);
@@ -391,7 +396,7 @@ export function RecommendationsView() {
             <div className="glass rounded-3xl p-6 sm:p-8 bg-primary/5 border border-primary/20 mb-6">
               <div className="flex items-center gap-2 mb-3 text-primary">
                 <Sparkles className="h-5 w-5" />
-                <h3 className="font-semibold">AI Agronomist Summary</h3>
+                <h3 className="font-semibold">{summarySource === "ai" ? "AI Agronomist Summary" : "Summary"}</h3>
               </div>
               <div className="text-sm text-foreground/80 leading-relaxed whitespace-pre-wrap">
                 {llmSummary}

@@ -1151,6 +1151,23 @@ function AiMitraPage() {
       : ["What should I sow this season?", soil ? `Best crops for ${soil} soil` : "Best crops for my soil",
          "Soil pH balance tips", "Drip irrigation timing", "Today's mandi prices near me"];
   }, [planCrop, activeFarm]);
+  // Welcome cards about the farm's own crop, place and soil test when known.
+  const welcomePrompts = useMemo(() => {
+    const crop = planCrop || activeFarm?.currentCrop || null;
+    if (!crop) return SUGGESTION_PROMPTS;
+    const state = activeFarm?.location?.state || "my state";
+    const ph = activeFarm?.ph != null && activeFarm.ph !== "" ? activeFarm.ph : null;
+    return [
+      { icon: "🌾", title: `${crop} this week`, desc: `What should I do for my ${crop} this week? Give a short checklist.` },
+      { icon: "💰", title: "Cost of Cultivation", desc: `Typical per-acre cost of growing ${crop} in ${state}, by input, as a pie chart.` },
+      { icon: "📈", title: "Fertilizer Schedule", desc: `Give me a stage-wise fertilizer schedule for ${crop} in a table, based on my soil test.` },
+      { icon: "🐛", title: "Pest Watch", desc: `Which pests and diseases should I watch for in ${crop} right now, and how do I treat them?` },
+      { icon: "🧪", title: "Soil Check", desc: ph != null
+          ? `My soil pH is ${ph}. Does it need any correction for ${crop}? Give a plan in a table.`
+          : `Which soil tests matter most for ${crop}, and what values should I aim for?` },
+      { icon: "🌦️", title: "Weather Impact", desc: `How will this week's weather affect my ${crop}, and what should I change?` },
+    ];
+  }, [planCrop, activeFarm]);
   const location = useLocation();
   const [tab, setTab] = useState("chat");
   const [input, setInput] = useState("");
@@ -1880,7 +1897,7 @@ function AiMitraPage() {
 
                     {/* Suggestions */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {SUGGESTION_PROMPTS.map((item, idx) => (
+                      {welcomePrompts.map((item, idx) => (
                         <button
                           key={idx}
                           onClick={() => send(item.desc)}
