@@ -1,6 +1,6 @@
 import { API_URL } from "@/lib/api";
 import { createFileRoute, useLocation } from "@tanstack/react-router";
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import {
   Send, User, Copy, Check, CheckCircle2, Trash2, Leaf, Square,
   Microscope, Sparkles, BrainCircuit, ImagePlus,
@@ -1125,7 +1125,32 @@ function HistoryDrawer({
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
 function AiMitraPage() {
-  const { token, activeFarm, weatherSnapshot } = useAppData();
+  const { token, activeFarm, weatherSnapshot, fetchScoped } = useAppData();
+
+  // Follow-up chips about this farm's own crop and soil, not generic ones.
+  const [planCrop, setPlanCrop] = useState(null);
+  const chipFarmId = activeFarm?._id || activeFarm?.id || null;
+  useEffect(() => {
+    if (!chipFarmId || !fetchScoped) { setPlanCrop(null); return; }
+    let cancelled = false;
+    fetchScoped("/crop-plans")
+      .then((list) => {
+        if (cancelled) return;
+        const active = (Array.isArray(list) ? list : []).find((p) => p.status === "active");
+        setPlanCrop(active?.cropName || null);
+      })
+      .catch(() => { if (!cancelled) setPlanCrop(null); });
+    return () => { cancelled = true; };
+  }, [chipFarmId, fetchScoped]);
+  const followUpChips = useMemo(() => {
+    const crop = planCrop || activeFarm?.currentCrop || null;
+    const soil = activeFarm?.soilType && activeFarm.soilType !== "other" ? activeFarm.soilType : null;
+    return crop
+      ? [`${crop} care this week`, `Fertilizer schedule for ${crop}`, `Pests to watch in ${crop}`,
+         soil ? `Irrigation for ${crop} on ${soil} soil` : `Irrigation timing for ${crop}`, `${crop} mandi price trend`]
+      : ["What should I sow this season?", soil ? `Best crops for ${soil} soil` : "Best crops for my soil",
+         "Soil pH balance tips", "Drip irrigation timing", "Today's mandi prices near me"];
+  }, [planCrop, activeFarm]);
   const location = useLocation();
   const [tab, setTab] = useState("chat");
   const [input, setInput] = useState("");
@@ -1737,7 +1762,10 @@ function AiMitraPage() {
     const idx = messages.findIndex(m => m.id === id);
     const prevUser = [...messages].slice(0, idx).reverse().find(m => m.role === "user");
     if (!prevUser) return;
-    setMessages(p => p.slice(0, idx));
+    // Drop the question too: send() adds it again, so keeping it showed the
+    // question twice after a retry.
+    const userIdx = messages.indexOf(prevUser);
+    setMessages(p => p.slice(0, userIdx));
     send(prevUser.text);
   };
   const clear = () => {
@@ -1887,13 +1915,7 @@ function AiMitraPage() {
                     <span className="text-[11px] font-medium text-muted-foreground shrink-0 flex items-center gap-1 mr-1">
                       <Sparkles className="h-3 w-3 text-primary" /> Suggestions:
                     </span>
-                    {[
-                      "Wheat fertilizer schedule",
-                      "Cotton pest scouting",
-                      "Drip irrigation timing",
-                      "Soil pH balance tips",
-                      "Best crops for clay soil"
-                    ].map((chip) => (
+                    {followUpChips.map((chip) => (
                       <button
                         key={chip}
                         type="button"

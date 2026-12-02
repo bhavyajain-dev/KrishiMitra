@@ -65,7 +65,7 @@ export function weatherRisk(snap, activeWeatherAlerts = 0) {
 /** Crop health risk from the farm's active crop-health alerts. */
 export function cropHealthRisk(activeCropAlerts) {
   if (!activeCropAlerts) {
-    return { pct: 0, level: "None reported", tone: "primary", hint: "No crop problems reported. Check a sick leaf in AI Mitra → Disease." };
+    return { pct: 0, level: "None reported", tone: "primary", hint: "No crop problems reported. Check a sick leaf in AI Mitra → Scan Leaf." };
   }
   const score = Math.min(100, activeCropAlerts * 30 + 10);
   return {

@@ -34,8 +34,9 @@ from rest_framework.views import APIView
 
 from . import ml_loader
 from .throttles import AIRateThrottle
-from .utils import CROPS, WATER_COMPAT, get_crop_meta, check_image_quality, extract_section
+from .utils import WATER_COMPAT, check_image_quality, extract_section
 from .services.crop_profile import pretty_crop_name
+from .services.crop_facts import crop_facts, crop_numbers
 from .serializers import (
     RetrieveRequestSerializer,
     SoilRecommendRequestSerializer,
@@ -136,6 +137,7 @@ class SoilRecommendView(APIView):
         if not results:
             # Rule-based heuristic fallback (best true match on soil/water data).
             results = self._heuristic_fallback(ph_rule, org_carbon, season_in, area_acres, water_avail, collection,
+                                               state=request.data.get("state"),
                                                ph_known=ph is not None)
         if ph is None:
             # No soil test: don't show a made-up soil-match score.
@@ -265,42 +267,41 @@ Keep it conversational, encouraging, and formatted in plain text (no markdown fo
             return f"{crop_name} suits your local climate and season."
         return f"{crop_name} suits your soil's pH {ph} and current nutrient profile."
 
-    def _heuristic_fallback(self, ph, org_carbon, season_in, area_acres, water_avail, collection, ph_known=True):
+    def _heuristic_fallback(self, ph, org_carbon, season_in, area_acres, water_avail, collection, ph_known=True, state=None):
+        from krishi_core.services.crop_profile import _profiles
         results = []
-        # Only crops sown in the chosen season. Showing a Kharif crop (cotton,
-        # soybean) as an option in Rabi would tell a farmer to sow out of
-        # season. If no crop in the list belongs to the season (e.g. Zaid),
-        # all are scored, with the off-season penalty below.
-        in_season = [c for c in CROPS if c["season"] == season_in]
-        for crop in (in_season or CROPS):
-            ph_lo, ph_hi = crop["phRange"]
-            
-            soil_match = 100 if ph_lo <= ph <= ph_hi else max(0, 100 - abs(ph - (ph_lo + ph_hi) / 2) * 20)
-            soil_match = round(min(100, soil_match * (1 + (org_carbon - 0.5) * 0.3)))
+        # The 25 ICAR-profiled crops. Only crops sown in the chosen season:
+        # showing a Kharif crop (cotton, soybean) in Rabi would tell a farmer
+        # to sow out of season. Zaid is the summer season in the profile.
+        # If no crop belongs to the season, all are scored with a penalty.
+        profile_season = {"zaid": "summer"}.get(season_in, season_in)
+        crops = [p["crop_name"] for p in _profiles().values()]
+        in_season = [c for c in crops if (crop_facts(c) or {}).get("season") == profile_season]
+        # Drought tolerance -> how much water the crop needs.
+        need = {"high": "low", "medium": "medium", "low": "high"}
+        for name in (in_season or crops):
+            facts = crop_facts(name)
+            if not facts:
+                continue
+            row = crop_numbers(name, ph, org_carbon, area_acres, state)
+            soil_match = row["soilMatchPct"]
 
-            water_mult = WATER_COMPAT.get(water_avail, {}).get(crop["water"], 0.5)
+            water_mult = WATER_COMPAT.get(water_avail, {}).get(need.get(facts["droughtTolerance"], "medium"), 0.5)
             weather_pct = round(60 + water_mult * 35)
-            
-            # Suitability score is average of soil and weather match
+
+            # Suitability score is average of soil and water match
             suit = (soil_match + weather_pct) / 2
-            
-            if crop["season"] != season_in:
+            if facts["season"] != profile_season:
                 suit = max(0, suit - 20)
             suit = round(min(100, max(0, suit)))
 
-            yield_kg = round(crop["yieldKgPerAcre"] * area_acres)
-            cost = round(crop["costPerAcre"] * area_acres)
-            revenue = round(crop["yieldKgPerAcre"] * area_acres * crop["pricePerKg"])
-            margin = revenue - cost
-
-            results.append({
-                "cropName": crop["name"], "displayName": crop["name"], "suitabilityScore": suit,
-                "soilMatchPct": soil_match, "weatherMatchPct": weather_pct,
-                "expectedYieldKg": yield_kg, "expectedMarginRs": margin,
-                "durationDays": crop["durationDays"],
-                "reason": self._rag_reason(collection, crop["name"], ph if ph_known else None),
+            row.update({
+                "cropName": pretty_crop_name(name), "displayName": pretty_crop_name(name),
+                "suitabilityScore": suit, "weatherMatchPct": weather_pct,
+                "reason": self._rag_reason(collection, name, ph if ph_known else None),
                 "isTopPick": False,
             })
+            results.append(row)
         return results
 
     def _model_recommend(self, request, ph, nitrogen, phosphorus, potassium,
@@ -403,34 +404,19 @@ Keep it conversational, encouraging, and formatted in plain text (no markdown fo
             crop = item["crop"]
             conf = item.get("confidence")
             score = round((conf or 0.0) * 100)
-            meta = get_crop_meta(crop)                    # never None (generic default fallback)
-
-            # Real soil-pH match (same formula as the heuristic) so the UI's
-            # soil bar reflects the farm, not just model confidence.
-            ph_lo, ph_hi = meta["phRange"]
-            if ph is None:
-                soil_match = None        # no soil test: no made-up soil score
-            else:
-                soil_match = 100 if ph_lo <= ph <= ph_hi else max(0, 100 - abs(ph - (ph_lo + ph_hi) / 2) * 20)
-                soil_match = round(min(100, soil_match * (1 + (org_carbon - 0.5) * 0.3)))
-
-            yield_kg = round(meta["yieldKgPerAcre"] * area_acres)
-            cost = round(meta["costPerAcre"] * area_acres)
-            revenue = round(meta["yieldKgPerAcre"] * area_acres * meta["pricePerKg"])
-
-            results.append({
+            row = crop_numbers(crop, ph, org_carbon, area_acres, raw_state)
+            row.update({
                 "cropName": crop,
                 "displayName": pretty_crop_name(crop),
                 "suitabilityScore": score,       # canonical: model confidence
-                "soilMatchPct": soil_match,      # real pH-based signal
-                "weatherMatchPct": score,        # model/climate-driven
-                "expectedYieldKg": yield_kg,
-                "expectedMarginRs": revenue - cost,
-                "durationDays": meta["durationDays"],
+                # The model scores climate, season and soil together; there
+                # is no separate water/climate number to show.
+                "weatherMatchPct": None,
                 "reason": self._rag_reason(collection, crop, ph),
                 "isTopPick": False,
                 "modelConfidence": conf,         # additive, non-breaking
             })
+            results.append(row)
 
         logger.info(
             "Crop model ranked %d crops (top=%s, conf=%s).",
@@ -462,10 +448,6 @@ class CropStageTipsView(APIView):
     parser_classes = [ObjectJSONParser]
 
     def post(self, request):
-        collection = ml_loader.state["collection"]
-        if not collection:
-            return Response({"error": "ChromaDB collection not initialized."}, status=500)
-
         serializer = CropStageTipsRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         crop = serializer.validated_data["crop"].strip()
@@ -476,31 +458,18 @@ class CropStageTipsView(APIView):
             return Response({"found": False, "crop": crop, "stage": stage, "tips": {}})
 
         try:
-            crop_name = crop.capitalize()
-            where_filter = {
-                "$and": [
-                    {"source": {"$eq": "timeline_kb"}},
-                    {"crop": {"$eq": crop_name}},
-                    {"stage": {"$eq": mapped_stage}}
-                ]
-            }
-            results = collection.get(where=where_filter)
-            documents = results.get("documents", [])
-
-            if not documents:
-                for alt_crop in [crop.title(), crop]:
-                    if alt_crop != crop_name:
-                        alt_filter = {
-                            "$and": [
-                                {"source": {"$eq": "timeline_kb"}},
-                                {"crop": {"$eq": alt_crop}},
-                                {"stage": {"$eq": mapped_stage}}
-                            ]
-                        }
-                        alt_res = collection.get(where=alt_filter)
-                        if alt_res.get("documents"):
-                            documents = alt_res.get("documents")
-                            break
+            # Read the timeline notes from the in-memory knowledge-base index
+            # (the same one AI Mitra searches). Chroma's filtered get() hung
+            # for over 40 s on the live server, leaving the Crop Plan page
+            # stuck on "Analyzing optimal conditions…".
+            from krishi_core.services.kb_search import _get_index
+            index = _get_index() or {}
+            wanted = {crop.capitalize(), crop.title(), crop}
+            documents = [
+                text for col, text, meta in index.get("docs", [])
+                if col == "timeline_kb" and meta.get("source", "timeline_kb") == "timeline_kb"
+                and meta.get("crop") in wanted and meta.get("stage") == mapped_stage
+            ]
 
             if not documents:
                 return Response({"found": False, "crop": crop, "stage": stage, "tips": {}})

@@ -1,7 +1,7 @@
 import { API_URL } from "@/lib/api";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Sparkles, MapPin, Ruler, Droplets, Satellite, Plus, AlertCircle, Crosshair, Sprout, Loader2, CheckCircle2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAppData } from "@/lib/AppDataContext";
 import { PageHeader } from "@/components/app/AppShell";
 import { RecommendationsView } from "./_app.recommendations";
@@ -281,6 +281,27 @@ function FarmsPage() {
   const totalArea = farms.reduce((s, f) => s + (f.areaAcres || 0), 0);
   const activeCount = farms.filter((f) => f.isActive).length;
 
+  // The crop actually on each farm comes from its active crop plan; the
+  // farm's own "current crop" field is only a fallback.
+  const [planCropByFarm, setPlanCropByFarm] = useState({});
+  const farmIdsKey = farms.map((f) => f._id || f.id).join(",");
+  useEffect(() => {
+    if (!token || !farmIdsKey) return;
+    let cancelled = false;
+    fetch(`${API_URL}/crop-plans`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((list) => {
+        if (cancelled) return;
+        const map = {};
+        for (const p of (Array.isArray(list) ? list : list?.results || [])) {
+          if (p.status === "active" && p.farm != null && !map[p.farm]) map[p.farm] = p.cropName;
+        }
+        setPlanCropByFarm(map);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [token, farmIdsKey]);
+
   const openAdd = () => {
     setEditingFarm(null);
     setFormData(emptyForm);
@@ -423,19 +444,8 @@ function FarmsPage() {
         season:      currentSeason().key === payload.season
                        ? currentSeason().label
                        : (payload.season === "kharif" ? "Kharif" : "Rabi"),
-        cropOptions: results.map((r) => ({
-          cropName:         r.cropName,
-          suitabilityScore: r.suitabilityScore,
-          weatherMatchPct:  r.weatherMatchPct,
-          soilMatchPct:     r.soilMatchPct,
-          expectedYieldKg:  r.expectedYieldKg,
-          durationDays:     r.durationDays,
-          expectedMarginRs: r.expectedMarginRs,
-          isTopPick:        r.isTopPick,
-          reason:           r.reason,
-          suggestedFertilizer: r.suggestedFertilizer,
-          irrigationPrediction: r.irrigationPrediction,
-        })),
+        // Saved whole so the page shows exactly what was generated.
+        cropOptions: results,
         llmSummary: llmSummary
       });
       
@@ -536,7 +546,7 @@ function FarmsPage() {
     <div>
       <PageHeader
         title="Farm Details"
-        subtitle={`${farms.length} plots · ${totalArea.toFixed(1)} acres total · ${activeCount} active this season`}
+        subtitle={`${farms.length} ${farms.length === 1 ? "plot" : "plots"} · ${totalArea.toFixed(1)} acres total · ${activeCount} active this season`}
         action={
           <button onClick={openAdd} className="flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground shadow-[0_0_24px_-8px_var(--color-primary)] transition-transform hover:scale-[1.03]">
             <Plus className="h-3.5 w-3.5" /> Add farm
@@ -601,7 +611,7 @@ function FarmsPage() {
             <div className="mt-4 grid grid-cols-2 gap-2.5 text-xs">
               <InfoChip icon={Ruler} label="Area" value={`${f.areaAcres} ${Number(f.areaAcres) === 1 ? "acre" : "acres"}`} />
               <InfoChip icon={Droplets} label="Water Source" value={Array.isArray(f.waterResources) && f.waterResources.length > 0 ? f.waterResources.join(', ') : "Rainfed"} />
-              <InfoChip icon={Sprout} label="Crop" value={f.currentCrop || "None (fallow)"} />
+              <InfoChip icon={Sprout} label="Crop" value={planCropByFarm[f._id || f.id] || f.currentCrop || "None (fallow)"} />
               <InfoChip icon={Satellite} label="Soil" value={f.soilType ? f.soilType.charAt(0).toUpperCase() + f.soilType.slice(1) : "Other"} />
             </div>
 
