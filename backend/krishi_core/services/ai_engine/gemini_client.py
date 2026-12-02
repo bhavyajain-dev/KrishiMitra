@@ -29,8 +29,9 @@ FALLBACK_MODELS = [
 last_status = {}
 
 
-def _note(model, code, status=""):
-    last_status[model] = {"code": code, "status": status, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+def _note(model, code, status="", message=""):
+    last_status[model] = {"code": code, "status": status, "message": message,
+                          "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
 
 
 def gemini_configured() -> bool:
@@ -102,7 +103,12 @@ def gemini_generate(prompt: str, *, json_mode: bool = False, temperature: float 
                 break
             if res.status_code != 200:
                 try:
-                    _note(model, res.status_code, str(res.json().get("error", {}).get("status", ""))[:40])
+                    err = res.json().get("error", {}) or {}
+                    msg = str(err.get("message", ""))[:160]
+                    key = getattr(settings, "GEMINI_API_KEY", "")
+                    if key and key in msg:
+                        msg = msg.replace(key, "***")
+                    _note(model, res.status_code, str(err.get("status", ""))[:40], msg)
                 except ValueError:
                     _note(model, res.status_code)
             else:
