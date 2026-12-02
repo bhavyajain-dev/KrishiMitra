@@ -31,7 +31,7 @@ from .serializers import (
 from . import ml_loader
 from .services.geocoding import _GEOCODE_CACHE, INDIAN_AGRI_CITIES, geocode_lookup  # noqa: F401
 from .services.ai_engine.gemini_client import gemini_generate
-from .services.market_sync import maybe_refresh_in_background
+from .services.market_sync import maybe_refresh_in_background, market_sync_status
 from .services.state_names import canonical_state, state_q
 from .throttles import AIRateThrottle
 
@@ -1288,6 +1288,8 @@ class MarketPriceViewSet(viewsets.ReadOnlyModelViewSet):
             'records': serializer.data,
             'lastUpdated': last.fetchedAt if last else None,
             'needsRefresh': refreshing,
+            # 'running' | 'failed' (data.gov.in didn't answer) | None
+            'syncStatus': market_sync_status(),
         })
 
 
@@ -1378,7 +1380,8 @@ class AlertViewSet(OwnerViewSet):
 
 
 class ExpenseViewSet(OwnerViewSet):
-    queryset = Expense.objects.all()
+    # Newest first, so "Recent expenses" starts with the latest entry.
+    queryset = Expense.objects.all().order_by("-date", "-id")
     serializer_class = ExpenseSerializer
 
 
@@ -1943,7 +1946,8 @@ Output ONLY a raw JSON object with this exact schema:
 
         # ── Tier 1: Google Gemini ─────────────────────────────────────────────
         _g0 = _time.monotonic()
-        text_resp, gemini_model = gemini_generate(prompt_text, timeout=(4.0, 30.0), image=image_part)
+        # Up to 25 s per model and 70 s in all (gunicorn's limit is 120 s).
+        text_resp, gemini_model = gemini_generate(prompt_text, timeout=(4.0, 25.0), image=image_part, budget=70)
         timings['gemini'] = round(_time.monotonic() - _g0, 2)
         logger.info("chat: gemini %.1fs (model=%s)", timings['gemini'], gemini_model)
         if text_resp:
@@ -1967,8 +1971,10 @@ Output ONLY a raw JSON object with this exact schema:
         if not provider_used:
             if rag_context and rag_context.strip():
                 provider_used = "chroma_direct"
-                header = "### Verified Knowledge Base Information\n\n*(AI model currently offline or rate-limited — displaying verified agronomic records from KrishiMitra Knowledge Base)*\n\n"
-                body = header + rag_context.strip()
+                header = ("**AI Mitra couldn't get an answer from the AI service just now** (it is busy). "
+                          "Tap **Retry** in a minute.\n\n"
+                          "Meanwhile, these notes from the KrishiMitra knowledge base matched your question:\n\n")
+                body = header + rag_context.strip().removeprefix("Context from Knowledge Base:").strip()
                 full_response = body
                 chunk_size = 64
                 for i in range(0, len(body), chunk_size):

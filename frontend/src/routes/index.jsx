@@ -181,7 +181,7 @@ function Landing() {
              </div>
              <h3 className="text-xl font-bold text-foreground mb-3">Weather & risk alerts</h3>
              <p className="text-muted-foreground text-sm leading-relaxed mb-8">
-               A 16-day forecast for your farm, with alerts for heavy rain, heat and disease-prone humidity.
+               A 10-day forecast for your farm, with alerts for heavy rain, heat and disease-prone humidity.
              </p>
              <div className="h-32 rounded-xl border border-foreground/10 bg-background/40 flex items-center justify-center relative overflow-hidden">
                 <div className="absolute inset-0 flex items-center justify-center">
