@@ -34,6 +34,7 @@ function MarketPage() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(null);
   const [needsRefresh, setNeedsRefresh] = useState(false);
+  const [syncStatus, setSyncStatus] = useState(null);
 
   // Filters — pre-seeded from userLocation stored in context
   const [commoditySearch, setCommoditySearch] = useState("");
@@ -113,8 +114,8 @@ function MarketPage() {
     fetchLocations();
   }, [stateFilter, districtFilter, token]);
 
-  const fetchPrices = async () => {
-    setLoading(true);
+  const fetchPrices = async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
     try {
       const params = new URLSearchParams({ limit: "50" });
       if (stateFilter) params.append("state", stateFilter);
@@ -129,6 +130,7 @@ function MarketPage() {
         setPrices(data.records || []);
         if (data.lastUpdated) setLastUpdated(new Date(data.lastUpdated));
         if (data.needsRefresh != null) setNeedsRefresh(data.needsRefresh);
+        setSyncStatus(data.syncStatus || null);
       }
     } catch (err) {
       console.error("Failed to fetch prices:", err);
@@ -192,6 +194,20 @@ function MarketPage() {
     }, 500);
     return () => clearTimeout(timer);
   }, [commoditySearch, stateFilter, districtFilter, marketFilter, token]);
+
+  // While the server is syncing, check back every 20 s (up to 10 min) so the
+  // page picks up new prices, or the failure, without a manual refresh.
+  useEffect(() => {
+    if (!needsRefresh) return;
+    let tries = 0;
+    const timer = setInterval(() => {
+      tries += 1;
+      if (tries > 30) { clearInterval(timer); return; }
+      fetchPrices({ silent: true });
+    }, 20000);
+    return () => clearInterval(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needsRefresh, commoditySearch, stateFilter, districtFilter, marketFilter, token]);
 
 
   // Display Logic: If a market AND a crop are explicitly selected, show historical records in the table. 
@@ -312,7 +328,10 @@ Instructions:
         title="Market Prices & Trends"
         subtitle={
           lastUpdated
-            ? `Data from ${lastUpdated.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}${needsRefresh ? " · Syncing latest..." : " · Up to date"}`
+            ? `Data from ${lastUpdated.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}${
+                needsRefresh ? " · Syncing latest…"
+                : syncStatus === "failed" ? " · data.gov.in is not responding; showing the latest saved prices"
+                : " · Latest available"}`
             : "Daily mandi prices via Data.gov.in · Agmarknet"
         }
         action={

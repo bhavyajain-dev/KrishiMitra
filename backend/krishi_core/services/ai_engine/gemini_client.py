@@ -38,11 +38,17 @@ def _candidate_models():
 
 
 def gemini_generate(prompt: str, *, json_mode: bool = False, temperature: float | None = None,
-                    timeout: tuple = (5.0, 60.0), image: tuple | None = None):
+                    timeout: tuple = (5.0, 60.0), image: tuple | None = None,
+                    budget: float | None = None):
     """Generate text with Gemini.
 
     Returns ``(text, model_used)`` on success, or ``(None, None)`` when Gemini
     is unconfigured or every candidate model failed.
+
+    budget: total seconds to spend. When set, a model that times out hands
+    over to the next one while time remains (Gemini models slow down
+    independently: on 19 Nov 2026 one took 13 s for "OK", another 7 s).
+    Without it, a timeout or network error gives up at once.
     """
     key = getattr(settings, "GEMINI_API_KEY", "")
     if not key:
@@ -64,14 +70,26 @@ def gemini_generate(prompt: str, *, json_mode: bool = False, temperature: float 
 
     headers = {"Content-Type": "application/json", "x-goog-api-key": key}
 
+    deadline = time.monotonic() + budget if budget else None
     for model in _candidate_models():
         url = GEMINI_ENDPOINT.format(model=model)
         for attempt in range(2):
+            req_timeout = timeout
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining < 5:
+                    return None, None
+                req_timeout = (timeout[0], min(timeout[1], remaining))
             try:
-                res = requests.post(url, json=body, headers=headers, timeout=timeout)
+                res = requests.post(url, json=body, headers=headers, timeout=req_timeout)
+            except requests.Timeout:
+                logger.warning("Gemini %s timed out", model)
+                if deadline is None:
+                    return None, None
+                break  # try the next model while the budget lasts
             except requests.RequestException as exc:
-                # Timeouts / network failures aren't model-specific: trying the
-                # next model would only multiply the wait. Give up quickly.
+                # Network failures aren't model-specific: trying the next
+                # model would only multiply the wait. Give up quickly.
                 logger.warning("Gemini %s request error: %s", model, type(exc).__name__)
                 return None, None
             if res.status_code == 200:

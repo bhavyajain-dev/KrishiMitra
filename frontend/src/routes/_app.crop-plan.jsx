@@ -517,17 +517,21 @@ function CropPlanPage() {
 
   useEffect(() => {
     if (!_activeStageForRag) return;
+    let cancelled = false;
     setStageTips(null);
     setStageTipsLoading(true);
     fetch(`${API_URL}/crop_stage_tips`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ crop: _activeCropName, stage: _activeStageForRag }),
+      // Never leave "Analyzing optimal conditions…" spinning forever.
+      signal: AbortSignal.timeout(20000),
     })
       .then((r) => r.json())
-      .then((d) => { if (d.found && d.tips) setStageTips(d.tips); })
+      .then((d) => { if (!cancelled && d.found && d.tips) setStageTips(d.tips); })
       .catch(() => {})
-      .finally(() => setStageTipsLoading(false));
+      .finally(() => { if (!cancelled) setStageTipsLoading(false); });
+    return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [_activeCropName, _activeStageForRag]);
 

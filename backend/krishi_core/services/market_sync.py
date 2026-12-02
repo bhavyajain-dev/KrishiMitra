@@ -134,8 +134,21 @@ from django.utils import timezone
 logger = logging.getLogger(__name__)
 
 MARKET_STALE_HOURS = 24
+# After a sync that saved nothing (data.gov.in down or slow), wait this long
+# before trying again instead of starting a new attempt on every page view.
+FAILED_RETRY_MINUTES = 30
 _refresh_lock = threading.Lock()
 _refresh_running = False
+_last_failed_at = None   # when the last background sync saved nothing
+
+
+def market_sync_status():
+    """'running', 'failed' (last attempt saved nothing, waiting to retry) or None."""
+    if _refresh_running:
+        return "running"
+    if _last_failed_at and timezone.now() - _last_failed_at < timedelta(minutes=FAILED_RETRY_MINUTES):
+        return "failed"
+    return None
 
 
 def market_data_is_stale():
@@ -156,6 +169,8 @@ def maybe_refresh_in_background():
     with _refresh_lock:
         if _refresh_running:
             return True
+        if _last_failed_at and timezone.now() - _last_failed_at < timedelta(minutes=FAILED_RETRY_MINUTES):
+            return False
         try:
             if not market_data_is_stale():
                 return False
@@ -165,11 +180,13 @@ def maybe_refresh_in_background():
         _refresh_running = True
 
     def _run():
-        global _refresh_running
+        global _refresh_running, _last_failed_at
         from django.db import connection
+        saved = None
         try:
-            sync_daily_market_data()
+            saved = sync_daily_market_data()
         finally:
+            _last_failed_at = None if saved else timezone.now()
             connection.close()  # thread-local DB connection
             with _refresh_lock:
                 _refresh_running = False

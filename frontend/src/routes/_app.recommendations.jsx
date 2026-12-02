@@ -85,6 +85,15 @@ function SoilInput({ label, id, value, placeholder, hint }) {
   );
 }
 
+// Yield (ICAR target) and income (yield x real mandi price) can be missing
+// for a crop; show "—" rather than a made-up number.
+const fmtKg = (v) => (v != null ? `${Number(v).toLocaleString("en-IN")} kg` : "—");
+const fmtRs = (v) => (v != null ? `₹${Number(v).toLocaleString("en-IN")}` : "—");
+const priceNote = (p) =>
+  p?.perQuintal
+    ? `at ₹${Number(p.perQuintal).toLocaleString("en-IN")}/qtl mandi price (${p.scope})`
+    : "no recent mandi price";
+
 function ScoreBar({ value, color = "bg-primary" }) {
   return (
     <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
@@ -341,7 +350,7 @@ export function RecommendationsView() {
             No Crop Recommendations Generated Yet
           </h3>
           <p className="mt-2 text-xs text-muted-foreground max-w-lg mx-auto leading-relaxed">
-            KrishiMitra analyzes your farm's soil chemistry (pH, Nitrogen, Phosphorus, Potassium), water availability, and regional agricultural season to recommend high-yield crops with estimated margins.
+            KrishiMitra analyzes your farm's soil chemistry (pH, Nitrogen, Phosphorus, Potassium), water availability, and regional agricultural season to recommend crops, with expected yield and income at current mandi prices.
           </p>
 
           {/* Active Farm Soil Parameters Summary */}
@@ -409,16 +418,17 @@ export function RecommendationsView() {
                   <div className="h-10 w-px bg-border/50 hidden sm:block" />
                   <div className="space-y-0.5">
                     <div className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Expected Yield</div>
-                    <div className="text-lg font-bold">{Number(primary.expectedYieldKg ?? 0).toLocaleString("en-IN")} kg</div>
+                    <div className="text-lg font-bold">{fmtKg(primary.expectedYieldKg)}</div>
                     <div className="text-[10px] text-muted-foreground">{(() => { const a = Number(activeFarm?.areaAcres) || 2; return `for ${a} ${a === 1 ? "acre" : "acres"}`; })()}</div>
                   </div>
                   <div className="space-y-0.5">
-                    <div className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Est. Profit</div>
-                    <div className="text-lg font-bold text-primary">₹{Number(primary.expectedMarginRs ?? 0).toLocaleString("en-IN")}</div>
+                    <div className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Est. Income</div>
+                    <div className="text-lg font-bold text-primary">{fmtRs(primary.expectedIncomeRs)}</div>
+                    <div className="text-[10px] text-muted-foreground">{priceNote(primary.mandiPrice)}</div>
                   </div>
                   <div className="space-y-0.5">
                     <div className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Duration</div>
-                    <div className="text-lg font-bold">{primary.durationDays} days</div>
+                    <div className="text-lg font-bold">{primary.durationDays ? `${primary.durationDays} days` : "—"}</div>
                   </div>
                 </div>
 
@@ -460,13 +470,15 @@ export function RecommendationsView() {
                     </div>
                     <ScoreBar value={primary.soilMatchPct} />
                   </div>
+                  {primary.weatherMatchPct != null && (
                   <div>
                     <div className="mb-1.5 flex items-center justify-between text-xs">
-                      <span className="flex items-center gap-1.5 text-muted-foreground"><Droplets className="h-3.5 w-3.5" />Water / Climate</span>
+                      <span className="flex items-center gap-1.5 text-muted-foreground"><Droplets className="h-3.5 w-3.5" />Water Match</span>
                       <span className="font-semibold">{primary.weatherMatchPct}%</span>
                     </div>
                     <ScoreBar value={primary.weatherMatchPct} color="bg-cyan" />
                   </div>
+                  )}
                   <div>
                     <div className="mb-1.5 flex items-center justify-between text-xs">
                       <span className="flex items-center gap-1.5 text-muted-foreground"><Sparkles className="h-3.5 w-3.5" />Overall Match</span>
@@ -505,7 +517,7 @@ export function RecommendationsView() {
                         </div>
                       </div>
                       <span className="rounded-lg bg-secondary/70 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
-                        {crop.durationDays}d
+                        {crop.durationDays ? `${crop.durationDays}d` : "—"}
                       </span>
                     </div>
 
@@ -516,12 +528,14 @@ export function RecommendationsView() {
                         </div>
                         <ScoreBar value={crop.soilMatchPct} />
                       </div>
+                      {crop.weatherMatchPct != null && (
                       <div>
                         <div className="mb-0.5 flex justify-between text-[10px] text-muted-foreground">
                           <span>Water</span><span>{crop.weatherMatchPct}%</span>
                         </div>
                         <ScoreBar value={crop.weatherMatchPct} color="bg-cyan" />
                       </div>
+                      )}
                     </div>
 
                     <p className="mb-3 text-[11px] leading-relaxed text-muted-foreground line-clamp-2">{crop.reason}</p>
@@ -552,8 +566,8 @@ export function RecommendationsView() {
                     })()}
 
                     <div className="flex items-center justify-between border-t border-border/50 pb-3 pt-3 text-xs font-semibold">
-                      <div>{Number(crop.expectedYieldKg ?? 0).toLocaleString("en-IN")} kg</div>
-                      <div className="text-primary">₹{Number(crop.expectedMarginRs ?? 0).toLocaleString("en-IN")}</div>
+                      <div>{fmtKg(crop.expectedYieldKg)}</div>
+                      <div className="text-primary" title={priceNote(crop.mandiPrice)}>{fmtRs(crop.expectedIncomeRs)}</div>
                     </div>
                     
                     <div className="border-t border-border/50 pt-3">

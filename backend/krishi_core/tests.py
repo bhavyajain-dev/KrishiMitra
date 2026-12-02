@@ -1467,8 +1467,9 @@ class SeasonAndCropNameTests(TestCase):
             }, format="json")
 
     def test_rabi_offers_no_kharif_crops(self):
-        from krishi_core.utils import CROPS
-        kharif = {c["name"] for c in CROPS if c["season"] == "kharif"}
+        from krishi_core.services.crop_profile import _profiles, pretty_crop_name
+        kharif = {pretty_crop_name(p["crop_name"]) for p in _profiles().values()
+                  if str(p["season"]).strip().lower() == "kharif"}
         res = self._recommend("rabi")
         self.assertEqual(res.status_code, 200)
         names = {r["cropName"] for r in res.data["recommendations"]}
@@ -1494,3 +1495,126 @@ class SeasonAndCropNameTests(TestCase):
         reason = crop_reason("chickpea", 6.5)
         if reason:
             self.assertNotIn("ChickPea", reason)
+
+
+class RecommendationNumbersTests(TestCase):
+    """Yield, duration, soil score and income come from the ICAR crop profile
+    and real mandi prices, never from placeholder values."""
+
+    def test_profile_facts_per_crop(self):
+        from krishi_core.services.crop_facts import crop_facts, soil_ph_match
+        fennel = crop_facts("Fennel")
+        self.assertEqual(fennel["durationDays"], 150)
+        self.assertEqual(fennel["phRange"], (6.5, 8.0))
+        self.assertAlmostEqual(fennel["yieldKgPerAcre"], 1500 / 2.47105, places=1)
+        self.assertEqual(crop_facts("Chickpea (Chana)")["key"], "chickpea")
+        self.assertEqual(crop_facts("Rice (Paddy)")["key"], "rice")
+        self.assertIsNone(crop_facts("Dragonfruit"))
+        # pH 7.8 suits fennel but is above wheat's ideal range.
+        self.assertEqual(soil_ph_match(7.8, crop_facts("Fennel")["phRange"]), 100)
+        self.assertLess(soil_ph_match(7.8, crop_facts("Wheat")["phRange"]), 100)
+
+    def test_income_only_from_real_mandi_prices(self):
+        from krishi_core.models import MarketPrice
+        from krishi_core.services.crop_facts import crop_numbers
+        row = crop_numbers("Wheat", 7.0, 0.5, 2, "Maharashtra")
+        self.assertIsNone(row["expectedIncomeRs"])        # no prices stored
+        self.assertIsNone(row["expectedMarginRs"])
+        now = timezone.now()
+        for i, price in enumerate((2400, 2500, 2600)):
+            MarketPrice.objects.create(state="Maharashtra", district="Nashik", market=f"M{i}",
+                                       commodity="Wheat", arrival_date=f"0{i + 1}/12/2026",
+                                       parsedDate=now, modal_price=price)
+        row = crop_numbers("Wheat", 7.0, 0.5, 2, "Maharashtra")
+        self.assertEqual(row["mandiPrice"]["perQuintal"], 2500)
+        self.assertEqual(row["mandiPrice"]["scope"], "Maharashtra")
+        self.assertEqual(row["expectedIncomeRs"], round(row["expectedYieldKg"] / 100 * 2500))
+
+    def test_heuristic_scores_soil_per_crop(self):
+        with patch("krishi_core.services.ai_engine.llm_service.llm_service.generate_response", return_value={"error": "offline"}):
+            res = APIClient().post("/api/soil_recommend", {
+                "ph": 7.9, "nitrogen": 200, "season": "rabi", "areaAcres": 2,
+                "latitude": None, "longitude": None, "state": None, "address": "zzqx nowhere",
+            }, format="json")
+        self.assertEqual(res.status_code, 200)
+        recs = res.data["recommendations"]
+        self.assertGreater(len({r["soilMatchPct"] for r in recs}), 1)
+        for r in recs:
+            self.assertTrue(r["durationDays"])
+            self.assertTrue(r["expectedYieldKg"])
+
+
+class StageTipsTests(TestCase):
+    def test_tips_come_from_memory_index(self):
+        fake = {"docs": [("timeline_kb",
+                          "Crop: Fennel | Stage: Germination & Early Growth\n\nKey tasks:\n- Light irrigation\n\n"
+                          "Irrigation: Light irrigation if dry\nFertilizer: Basal dose only",
+                          {"crop": "Fennel", "stage": "Germination & Early Growth", "source": "timeline_kb"})]}
+        with patch("krishi_core.services.kb_search._get_index", return_value=fake):
+            res = APIClient().post("/api/crop_stage_tips", {"crop": "Fennel", "stage": "Sowing"}, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.data["found"])
+        self.assertIn("Light irrigation", res.data["tips"]["irrigation"])
+
+    def test_unknown_crop_is_not_found(self):
+        with patch("krishi_core.services.kb_search._get_index", return_value={"docs": []}):
+            res = APIClient().post("/api/crop_stage_tips", {"crop": "Fennel", "stage": "Sowing"}, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(res.data["found"])
+
+
+class GeminiBudgetTests(TestCase):
+    def test_timeout_moves_to_next_model_within_budget(self):
+        import requests
+        from krishi_core.services.ai_engine import gemini_client
+
+        class Ok:
+            status_code = 200
+            def json(self):
+                return {"candidates": [{"content": {"parts": [{"text": "Answer"}]}}]}
+
+        calls = []
+        def fake_post(url, **kw):
+            calls.append(url)
+            if len(calls) == 1:
+                raise requests.Timeout()
+            return Ok()
+
+        with self.settings(GEMINI_API_KEY="test-key"), patch.object(gemini_client.requests, "post", side_effect=fake_post):
+            text, model = gemini_client.gemini_generate("q", budget=60)
+            self.assertEqual(text, "Answer")
+            self.assertEqual(len(calls), 2)
+            calls.clear()
+            # Without a budget a timeout still gives up at once.
+            self.assertEqual(gemini_client.gemini_generate("q"), (None, None))
+            self.assertEqual(len(calls), 1)
+
+
+class MarketSyncStatusTests(TestCase):
+    def test_failed_sync_waits_before_retrying(self):
+        import os
+        from krishi_core.services import market_sync
+        market_sync._last_failed_at = timezone.now()
+        try:
+            with patch.dict(os.environ, {"DATAGOV_API_KEY": "k"}):
+                self.assertFalse(market_sync.maybe_refresh_in_background())
+            self.assertEqual(market_sync.market_sync_status(), "failed")
+            res = APIClient().get("/api/market/prices")
+            if res.status_code == 200:
+                self.assertEqual(res.data["syncStatus"], "failed")
+        finally:
+            market_sync._last_failed_at = None
+
+
+class ExpenseOrderTests(TestCase):
+    def test_newest_expense_first(self):
+        from krishi_core.models import Farm
+        user = User.objects.create_user(username="exp@example.com", email="exp@example.com", password="x-Pass-123")
+        farm = Farm.objects.create(owner=user, name="F", areaAcres=1)
+        c = APIClient()
+        c.force_authenticate(user)
+        for label in ("first", "second"):
+            self.assertEqual(c.post("/api/expenses", {"farm": farm.id, "label": label, "category": "seeds", "amountRs": 10}, format="json").status_code, 201)
+        data = c.get(f"/api/expenses?farm={farm.id}").data
+        rows = data.get("results", data) if isinstance(data, dict) else data
+        self.assertEqual([r["label"] for r in rows], ["second", "first"])

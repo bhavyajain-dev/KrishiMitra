@@ -106,7 +106,9 @@ function Dashboard() {
         if (cancelled) return;
         // Use the cache only if it's in the Weather page's format.
         const near = (a, b) => a == null || b == null || Math.abs(Number(a) - Number(b)) < 0.05;
-        if (cached?.data?.current && cached.data.current.temp != null && Array.isArray(cached.data.daily) &&
+        // Only a fresh copy (under an hour old) can be shown as "now"; an
+        // older one showed this morning's 19° in the evening.
+        if (cached?.source === "cache" && cached?.data?.current && cached.data.current.temp != null && Array.isArray(cached.data.daily) &&
             near(cached.lat, activeFarm.location.lat) && near(cached.lon, activeFarm.location.lon)) {
           setWeatherSnapshot({
             temp: cached.data.current.temp,
@@ -283,7 +285,7 @@ function Dashboard() {
                 to="/weather"
                 className="mt-3 flex items-center justify-center gap-1 text-[11px] font-medium text-cyan hover:underline"
               >
-                7-day forecast <ArrowUpRight className="h-3 w-3" />
+                10-day forecast <ArrowUpRight className="h-3 w-3" />
               </Link>
             ) : (
               <Link
