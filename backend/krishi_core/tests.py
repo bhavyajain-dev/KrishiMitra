@@ -1585,6 +1585,16 @@ class GeminiBudgetTests(TestCase):
             self.assertEqual(text, "Answer")
             self.assertEqual(len(calls), 2)
             calls.clear()
+            # A read timeout reported as ConnectionError also moves on.
+            calls.clear()
+            def conn_err(url, **kw):
+                calls.append(url)
+                if len(calls) == 1:
+                    raise requests.ConnectionError("Read timed out.")
+                return Ok()
+            with patch.object(gemini_client.requests, "post", side_effect=conn_err):
+                self.assertEqual(gemini_client.gemini_generate("q", budget=60)[0], "Answer")
+            calls.clear()
             # Without a budget a timeout still gives up at once.
             self.assertEqual(gemini_client.gemini_generate("q"), (None, None))
             self.assertEqual(len(calls), 1)

@@ -16,12 +16,14 @@ def _parse_json(text: str):
 class LLMService:
     """Text generation via Google Gemini (the app's only LLM provider)."""
 
-    def generate_response(self, prompt: str, force_json: bool = True, timeout: tuple = None) -> dict | str:
+    def generate_response(self, prompt: str, force_json: bool = True, timeout: tuple = None,
+                          budget: float | None = None) -> dict | str:
         text, model = gemini_generate(
             prompt,
             json_mode=force_json,
             temperature=0.2,
             timeout=timeout or (5.0, 60.0),
+            budget=budget,
         )
         if text:
             if not force_json:

@@ -82,16 +82,14 @@ def gemini_generate(prompt: str, *, json_mode: bool = False, temperature: float 
                 req_timeout = (timeout[0], min(timeout[1], remaining))
             try:
                 res = requests.post(url, json=body, headers=headers, timeout=req_timeout)
-            except requests.Timeout:
-                logger.warning("Gemini %s timed out", model)
+            except requests.RequestException as exc:
+                # A slow model can surface as Timeout *or* ConnectionError
+                # ("Read timed out" wrapped by urllib3). With a budget, try
+                # the next model while time remains; without one, give up.
+                logger.warning("Gemini %s request error: %s", model, type(exc).__name__)
                 if deadline is None:
                     return None, None
-                break  # try the next model while the budget lasts
-            except requests.RequestException as exc:
-                # Network failures aren't model-specific: trying the next
-                # model would only multiply the wait. Give up quickly.
-                logger.warning("Gemini %s request error: %s", model, type(exc).__name__)
-                return None, None
+                break
             if res.status_code == 200:
                 try:
                     cands = res.json().get("candidates", [])

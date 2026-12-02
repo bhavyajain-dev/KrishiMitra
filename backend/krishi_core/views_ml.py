@@ -222,8 +222,9 @@ Mention only the soil values listed above; do not assume or invent any other soi
 Write a short, engaging 2-paragraph summary directly to the farmer. Explain why the top pick ({results[0].get('displayName') or results[0]['cropName']}) is the best choice based on their soil and local climate, and briefly mention the alternatives.{" Also encourage them to add their Soil Health Card values for a more precise recommendation." if soil_basis != "soil_test" else ""}
 Keep it conversational, encouraging, and formatted in plain text (no markdown formatting needed).
 """
-            # Strict short timeout (1.0s connect, 2.5s read) to ensure fast endpoint response
-            llm_summary_resp = llm_service.generate_response(prompt, force_json=False, timeout=(3.0, 8.0))
+            # Gemini took 7-13 s for even a one-word reply on busy days, so an
+            # 8 s limit meant the summary was almost never written by the AI.
+            llm_summary_resp = llm_service.generate_response(prompt, force_json=False, timeout=(3.0, 15.0), budget=20)
             if isinstance(llm_summary_resp, dict) and 'error' not in llm_summary_resp:
                 llm_summary = llm_summary_resp.get('answer', llm_summary_resp.get('text', str(llm_summary_resp)))
             elif isinstance(llm_summary_resp, str) and llm_summary_resp.strip() and "AI service is currently unavailable" not in llm_summary_resp:
@@ -231,6 +232,7 @@ Keep it conversational, encouraging, and formatted in plain text (no markdown fo
         except Exception as e:
             logger.warning(f"Fast LLM summary unavailable: {e}")
 
+        summary_source = "ai" if llm_summary else "rules"
         # Deterministic agronomic explanation if LLM is offline, timed out, or unavailable
         if not llm_summary and results:
             top_crop = (results[0].get("displayName") or results[0]["cropName"])
@@ -246,6 +248,7 @@ Keep it conversational, encouraging, and formatted in plain text (no markdown fo
         return Response({
             "recommendations": results,
             "llm_summary": llm_summary,
+            "summarySource": summary_source,   # "ai" (Gemini) | "rules" (built from the numbers)
             "engine": "model" if used_model else "heuristic",  # additive, non-breaking
             "soilBasis": soil_basis,      # "soil_test" | "partial" | "assumed"
             "soilClasses": soil_classes,  # {"N": "Low"|"Medium"|"High"|None, ...}

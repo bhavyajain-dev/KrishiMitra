@@ -1946,8 +1946,8 @@ Output ONLY a raw JSON object with this exact schema:
 
         # ── Tier 1: Google Gemini ─────────────────────────────────────────────
         _g0 = _time.monotonic()
-        # Up to 25 s per model and 70 s in all (gunicorn's limit is 120 s).
-        text_resp, gemini_model = gemini_generate(prompt_text, timeout=(4.0, 25.0), image=image_part, budget=70)
+        # Up to 20 s per model and 70 s in all (gunicorn's limit is 120 s).
+        text_resp, gemini_model = gemini_generate(prompt_text, timeout=(4.0, 20.0), image=image_part, budget=70)
         timings['gemini'] = round(_time.monotonic() - _g0, 2)
         logger.info("chat: gemini %.1fs (model=%s)", timings['gemini'], gemini_model)
         if text_resp:
