@@ -24,6 +24,15 @@ FALLBACK_MODELS = [
 ]
 
 
+# Last outcome per model (HTTP code + Google's status word, never the key or
+# the prompt), shown by /api/health so a failing live key can be diagnosed.
+last_status = {}
+
+
+def _note(model, code, status=""):
+    last_status[model] = {"code": code, "status": status, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+
+
 def gemini_configured() -> bool:
     return bool(getattr(settings, "GEMINI_API_KEY", ""))
 
@@ -83,6 +92,7 @@ def gemini_generate(prompt: str, *, json_mode: bool = False, temperature: float 
             try:
                 res = requests.post(url, json=body, headers=headers, timeout=req_timeout)
             except requests.RequestException as exc:
+                _note(model, None, type(exc).__name__)
                 # A slow model can surface as Timeout *or* ConnectionError
                 # ("Read timed out" wrapped by urllib3). With a budget, try
                 # the next model while time remains; without one, give up.
@@ -90,6 +100,13 @@ def gemini_generate(prompt: str, *, json_mode: bool = False, temperature: float 
                 if deadline is None:
                     return None, None
                 break
+            if res.status_code != 200:
+                try:
+                    _note(model, res.status_code, str(res.json().get("error", {}).get("status", ""))[:40])
+                except ValueError:
+                    _note(model, res.status_code)
+            else:
+                _note(model, 200, "OK")
             if res.status_code == 200:
                 try:
                     cands = res.json().get("candidates", [])

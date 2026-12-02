@@ -37,6 +37,7 @@ from .throttles import AIRateThrottle
 from .utils import WATER_COMPAT, check_image_quality, extract_section
 from .services.crop_profile import pretty_crop_name
 from .services.crop_facts import crop_facts, crop_numbers
+from .services.ai_engine.gemini_client import gemini_configured, last_status as gemini_last_status
 from .serializers import (
     RetrieveRequestSerializer,
     SoilRecommendRequestSerializer,
@@ -857,6 +858,7 @@ class HealthView(APIView):
             "status": "ok",
             "db_connected": ml_loader.state.get("collection") is not None,
             "ml_ready": True,
+            "gemini": {"configured": gemini_configured(), "last": gemini_last_status},
         })
 
 
