@@ -297,7 +297,7 @@ function ProfileSettingsPage() {
             {!isEditing && (
               <div className="mt-3 flex flex-wrap gap-2">
                 <span className="rounded-full bg-primary/12 px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-primary ring-1 ring-primary/25">
-                  {mode} mode
+                  {mode} farming
                 </span>
                 <span className="rounded-full bg-cyan/12 px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-cyan ring-1 ring-cyan/25">
                   {farms.length} {farms.length === 1 ? "farm" : "farms"}

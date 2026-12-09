@@ -1238,14 +1238,15 @@ class CropPlanViewSet(OwnerViewSet):
             'groundnut': ['Sunflower', 'Pearl Millet'],
             'tomato': ['Marigold', 'Basil', 'Onion'],
             'onion': ['Tomato', 'Cabbage', 'Carrot'],
-            'maize': ['Soybean', 'Cowpea', 'Pumpkin']
+            'maize': ['Soybean', 'Cowpea', 'Pumpkin'],
+            'mustard': ['Chickpea', 'Wheat'],
+            'chickpea': ['Mustard', 'Linseed'],
+            'pigeonpea': ['Soybean', 'Sorghum', 'Groundnut'],
+            'sugarcane': ['Potato', 'Onion'],
         }
-        
-        if crop in matrix:
-            return Response(matrix[crop])
-        
-        # Fallback to generic beneficial cover crops for unmapped crops
-        return Response(['Clover', 'Alfalfa', 'Cowpea'])
+        # Only known intercrop pairs. Unmapped crops used to get "Clover,
+        # Alfalfa, Cowpea" labelled as recommended for any crop.
+        return Response(matrix.get(crop, []))
 
 def _safe_limit(raw, default, maximum):
     """Parse a ?limit= value; junk falls back to the default instead of a 500."""
@@ -1363,7 +1364,7 @@ def market_history(request):
 
 
 class RecommendationViewSet(OwnerViewSet):
-    queryset = Recommendation.objects.all()
+    queryset = Recommendation.objects.all().order_by("-created_at", "-id")
     serializer_class = RecommendationSerializer
 
     def get_queryset(self):
@@ -1584,6 +1585,17 @@ def _farmer_context(user, farm_id=None, weather=None):
     """Plain-text summary of the farmer's own data for the AI prompt."""
     today = timezone.localdate()
     lines = [f"Today's date: {today:%d %B %Y}."]
+    # The farming preference chosen in Settings (it was saved but never used).
+    mode_rule = {
+        "organic": "Farming preference: ORGANIC. Recommend only organic and bio-inputs "
+                   "(FYM, compost, vermicompost, bio-fertilizers, neem-based and biological pest control). "
+                   "Never recommend synthetic fertilizers or chemical pesticides.",
+        "moderate": "Farming preference: MODERATE. Prefer organic options first; suggest a synthetic "
+                    "fertilizer or pesticide only when clearly needed, and say why.",
+        "flexible": "Farming preference: FLEXIBLE. Recommend the most effective inputs, organic or synthetic.",
+    }.get(getattr(user, "farmingMode", None))
+    if mode_rule:
+        lines.append(mode_rule)
     farms = Farm.objects.filter(owner=user, isActive=True)
     chosen = farms.filter(id=int(farm_id)).first() if str(farm_id or '').isdigit() else None
     farm_list = [chosen] if chosen else list(farms.order_by('-updated_at')[:3])
@@ -1971,7 +1983,7 @@ Output ONLY a raw JSON object with this exact schema:
         if not provider_used:
             if rag_context and rag_context.strip():
                 provider_used = "chroma_direct"
-                header = ("**AI Mitra couldn't get an answer from the AI service just now** (it is busy). "
+                header = ("**AI Mitra couldn't get an answer from the AI service just now.** "
                           "Tap **Retry** in a minute.\n\n"
                           "Meanwhile, these notes from the KrishiMitra knowledge base matched your question:\n\n")
                 body = header + rag_context.strip().removeprefix("Context from Knowledge Base:").strip()
@@ -2011,6 +2023,20 @@ Output ONLY a raw JSON object with this exact schema:
     return response
 
 
+def _season_for(sowing_date):
+    """Indian cropping season from the sowing month (used when the plan has none)."""
+    try:
+        d = datetime.strptime(str(sowing_date)[:10], "%Y-%m-%d")
+    except ValueError:
+        return "Unknown season"
+    if 6 <= d.month <= 9:
+        return f"Kharif {d.year}"
+    if d.month >= 10 or d.month <= 2:
+        start = d.year if d.month >= 10 else d.year - 1
+        return f"Rabi {start}–{str(start + 1)[-2:]}"
+    return f"Zaid {d.year}"
+
+
 @api_view(['POST'])
 @permission_classes([permissions.IsAuthenticated])
 def chat_sync_plan(request):
@@ -2044,14 +2070,45 @@ def chat_sync_plan(request):
         # Saved in date order so every page lists stages as they happen.
         milestones = sorted(milestones, key=lambda m: str(m.get('plannedDate') or ''))
 
-        area = plan_data.get('areaAcres') or request.data.get('areaAcres') or 1.0
+        # A plan needs a real crop and dates; never invent them.
+        crop_name = str(plan_data.get('cropName') or '').strip()
+        if not crop_name or not plan_data.get('sowingDate') or not plan_data.get('expectedHarvestDate'):
+            return Response({'message': 'The plan is missing its crop, sowing date or harvest date. Please generate it again.'},
+                            status=400)
+        try:
+            area = float(plan_data.get('areaAcres') or request.data.get('areaAcres') or farm.areaAcres)
+        except (TypeError, ValueError):
+            return Response({'message': 'Area must be a number.'}, status=400)
+        replace = request.data.get('replace') is True
+        active = CropPlan.objects.filter(owner=request.user, farm=farm, status='active')
+
+        # A double-click on "Save Plan" used to store the same plan twice.
+        recent_same = active.filter(cropName__iexact=crop_name,
+                                    created_at__gte=timezone.now() - timedelta(minutes=5))
+        def _local_day(v):
+            # Stored as UTC: midnight IST on the 18th reads as the 17th.
+            if hasattr(v, 'tzinfo') and getattr(v, 'hour', None) is not None:
+                v = timezone.localtime(v) if timezone.is_aware(v) else v
+            return str(v)[:10]
+        same_day = [p for p in recent_same if _local_day(p.sowingDate) == str(plan_data.get('sowingDate'))[:10]]
+        if same_day and not replace:
+            return Response({'success': True, 'duplicate': True, 'planId': same_day[0].id})
+
+        # Plans kept side by side must fit in the farm.
+        if not replace and farm.areaAcres:
+            used = sum(float(p.areaAcres or 0) for p in active)
+            if used + area > float(farm.areaAcres) + 1e-6:
+                free = max(0.0, float(farm.areaAcres) - used)
+                return Response({'message': f"Only {free:g} of {float(farm.areaAcres):g} acres are free on this farm. "
+                                            f"Use a smaller area or replace the current plan."}, status=400)
+
         serializer = CropPlanSerializer(data={
             'farm': farm.id,
             'areaAcres': area,
-            'cropName': plan_data.get('cropName') or 'Unknown Crop',
-            'season': plan_data.get('season') or 'Unknown',
-            'sowingDate': plan_data.get('sowingDate') or '2025-01-01',
-            'expectedHarvestDate': plan_data.get('expectedHarvestDate') or '2025-06-01',
+            'cropName': crop_name,
+            'season': plan_data.get('season') or _season_for(plan_data.get('sowingDate')),
+            'sowingDate': plan_data.get('sowingDate'),
+            'expectedHarvestDate': plan_data.get('expectedHarvestDate'),
             'milestones': milestones,
             'irrigationCycles': plan_data.get('irrigationCycles') or [],
             'fertilizerEvents': plan_data.get('fertilizerEvents') or [],
@@ -2062,7 +2119,7 @@ def chat_sync_plan(request):
         if not serializer.is_valid():
             return Response({'message': 'Invalid crop plan.', 'errors': serializer.errors}, status=400)
         with transaction.atomic():
-            if request.data.get('replace') is True:
+            if replace:
                 # "Replace current plan": retire the farm's active plans.
                 CropPlan.objects.filter(owner=request.user, farm=farm, status='active').update(status='abandoned')
             plan_obj = serializer.save(owner=request.user)
@@ -2075,6 +2132,15 @@ def chat_sync_plan(request):
 def soil_reports(request):
     # Compatibility endpoint for frontend, scoped to authenticated user
     return Response([])
+
+
+def _plain_text(text):
+    """One-line text without markdown symbols (#, **, `, list markers) for
+    chat history titles and previews."""
+    import re as _re
+    t = _re.sub(r"[`*_>#|]+", "", str(text or ""))
+    t = _re.sub(r"^\s*[-•]\s+", "", t, flags=_re.M)
+    return _re.sub(r"\s+", " ", t).strip()
 
 
 @api_view(['GET'])
@@ -2105,14 +2171,12 @@ def chat_sessions(request):
 
         # First user message provides the conversation title
         if msg.role == 'user' and not sessions_map[sid]['title']:
-            clean_title = msg.content.strip().replace('\n', ' ')
+            clean_title = _plain_text(msg.content)
             if len(clean_title) > 60:
                 clean_title = clean_title[:57] + '...'
             sessions_map[sid]['title'] = clean_title
         elif not sessions_map[sid]['preview'] and msg.role == 'assistant':
-            clean_prev = msg.content.strip().replace('\n', ' ')
-            if clean_prev.startswith('### '):
-                clean_prev = clean_prev[4:]
+            clean_prev = _plain_text(msg.content)
             sessions_map[sid]['preview'] = clean_prev[:80] + '...' if len(clean_prev) > 80 else clean_prev
 
     session_list = sorted(sessions_map.values(), key=lambda s: s['updated_at'], reverse=True)

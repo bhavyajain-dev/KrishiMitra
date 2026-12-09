@@ -14,7 +14,49 @@ from django.conf import settings
 
 logger = logging.getLogger(__name__)
 
-GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+GOOGLE_BASE = "https://generativelanguage.googleapis.com"
+
+
+def gemini_url(model: str) -> str:
+    """generateContent URL for a model, via GEMINI_BASE_URL when set."""
+    base = (getattr(settings, "GEMINI_BASE_URL", "") or GOOGLE_BASE).rstrip("/")
+    return f"{base}/v1beta/models/{model}:generateContent"
+
+
+def gemini_headers(key: str) -> dict:
+    """Request headers: the key in a header (never the URL) and, for the
+    relay, its shared token."""
+    headers = {"Content-Type": "application/json", "x-goog-api-key": key}
+    token = getattr(settings, "GEMINI_PROXY_TOKEN", "")
+    if token:
+        headers["X-Proxy-Token"] = token
+    return headers
+
+
+def note_status(model, res=None, exc=None):
+    """Record a call's outcome for /api/health (used by every Gemini caller)."""
+    if exc is not None:
+        _note(model, None, type(exc).__name__)
+    elif res is not None and res.status_code != 200:
+        try:
+            err = res.json().get("error", {}) or {}
+            msg = str(err.get("message", ""))[:160]
+            key = getattr(settings, "GEMINI_API_KEY", "")
+            if key and key in msg:
+                msg = msg.replace(key, "***")
+            _note(model, res.status_code, str(err.get("status", ""))[:40], msg)
+        except ValueError:
+            _note(model, res.status_code)
+    elif res is not None:
+        _note(model, 200, "OK")
+
+
+def location_blocked(res) -> bool:
+    """True when Google refuses the server's location (400 FAILED_PRECONDITION)."""
+    try:
+        return res.status_code == 400 and "location" in str(res.json().get("error", {}).get("message", "")).lower()
+    except ValueError:
+        return False
 FALLBACK_MODELS = [
     # Measured Nov 2026 with this project's key: 3.1-flash-lite answers in
     # ~2 s; flash-lite-latest (3.5) takes 7-9 s; the 2.x names return 404.
@@ -78,11 +120,11 @@ def gemini_generate(prompt: str, *, json_mode: bool = False, temperature: float 
     if gen_cfg:
         body["generationConfig"] = gen_cfg
 
-    headers = {"Content-Type": "application/json", "x-goog-api-key": key}
+    headers = gemini_headers(key)
 
     deadline = time.monotonic() + budget if budget else None
     for model in _candidate_models():
-        url = GEMINI_ENDPOINT.format(model=model)
+        url = gemini_url(model)
         for attempt in range(2):
             req_timeout = timeout
             if deadline is not None:

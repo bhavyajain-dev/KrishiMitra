@@ -17,7 +17,7 @@ export function PlanSummaryCard({ activePlan, durationDays, harvestDate, farmNam
     data.push({ label: "Yield prediction (ML model)", value: `${advancedPredictions.yield} t/ha` });
   }
   if (advancedPredictions?.fertilizer) {
-    data.push({ label: "Recommended fertilizer", value: advancedPredictions.fertilizer });
+    data.push({ label: "Fertilizer for this stage", value: advancedPredictions.fertilizer });
   }
   if (advancedPredictions?.irrigation) {
     data.push({ label: "Irrigation need", value: advancedPredictions.irrigation });

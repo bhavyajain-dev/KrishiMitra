@@ -2,7 +2,8 @@ import { API_URL } from "@/lib/api";
 import { currentSeason } from "@/lib/season";
 import { createFileRoute } from "@tanstack/react-router";
 import { CalendarRange, CheckCircle2, Flag, Sparkles, Sprout, Droplets, FlaskConical, AlertTriangle, Eye } from "lucide-react";
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { prettyCropName } from "@/lib/cropNames";
 import { useAppData } from "@/lib/AppDataContext";
 import { PageHeader } from "@/components/app/AppShell";
 import { FarmSwitcher } from "@/components/app/FarmSwitcher";
@@ -192,56 +193,16 @@ function CropPlanPage() {
 
   const activePlan = cropPlans.find(p => p._id === selectedPlanId) || cropPlans[0] || null;
 
+
+  // "Create Crop Plan for X" links open the dialog once. It used to re-run
+  // whenever the free area changed, so saving the plan reopened the dialog.
+  const openedForCrop = useRef(null);
   useEffect(() => {
-    const fetchPredictions = async () => {
-      if (!activePlan || !token) return;
-      try {
-        const headers = { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
-        const planSeason = activePlan.season
-          ? (activePlan.season.charAt(0).toUpperCase() + activePlan.season.slice(1).toLowerCase())
-          : "Kharif";
-        const farmState = activeFarm?.location?.state || "Gujarat";
-
-        const basePayload = { 
-          Crop: activePlan.cropName || "Cotton", 
-          Crop_Type: activePlan.cropName || "Cotton",
-          // Yield model was trained on hectares (1 acre = 0.4047 ha)
-          Area: activePlan.areaAcres ? activePlan.areaAcres * 0.4047 : 1.0,
-          Field_Area_hectare: activePlan.areaAcres ? activePlan.areaAcres * 0.404 : 1.0,
-          Season: planSeason,
-          State: farmState,
-        };
-
-        const [yieldRes, fertRes, irrigRes] = await Promise.all([
-          fetch(`${API_URL}/predict_yield`, { method: "POST", headers, body: JSON.stringify(basePayload) }),
-          fetch(`${API_URL}/recommend_fertilizer`, { method: "POST", headers, body: JSON.stringify(basePayload) }),
-          fetch(`${API_URL}/predict_irrigation`, { method: "POST", headers, body: JSON.stringify(basePayload) })
-        ]);
-
-        const [yieldData, fertData, irrigData] = await Promise.all([
-          yieldRes.ok ? yieldRes.json() : {},
-          fertRes.ok ? fertRes.json() : {},
-          irrigRes.ok ? irrigRes.json() : {}
-        ]);
-
-        setAdvancedPredictions({
-          yield: yieldData.predicted_yield,
-          fertilizer: fertData.recommended_fertilizer,
-          irrigation: irrigData.irrigation_need
-        });
-      } catch (err) {
-        console.error("Failed to fetch advanced predictions", err);
-      }
-    };
-    fetchPredictions();
-  }, [activePlan, token]);
-
-  useEffect(() => {
-    if (search.crop) {
-      setAiForm(prev => ({ ...prev, cropName: search.crop, areaAcres: availableArea }));
-      setIsAiModalOpen(true);
-    }
-  }, [search.crop, availableArea]);
+    if (!search.crop || !activeFarm || openedForCrop.current === search.crop) return;
+    openedForCrop.current = search.crop;
+    setAiForm(prev => ({ ...prev, cropName: search.crop, areaAcres: availableArea }));
+    setIsAiModalOpen(true);
+  }, [search.crop, availableArea, activeFarm]);
 
   useEffect(() => {
     fetch(`${API_URL}/crop-plans/supported-crops`)
@@ -281,7 +242,7 @@ function CropPlanPage() {
     if (month <= 2 || month >= 5) computedSeason = currentSeason().label;
     
     const area = aiForm.areaAcres;
-    const irrigation = activeFarm?.waterResources?.length > 0 ? activeFarm.waterResources.join(', ') : "Rainfed";
+    const irrigation = activeFarm?.waterResources?.length > 0 ? activeFarm.waterResources.join(', ') : "not specified";
     
     let prompt = `@cropPlan Generate a crop plan. Crop: ${aiForm.cropName}`;
     if (aiForm.companionCrop) {
@@ -317,7 +278,10 @@ function CropPlanPage() {
     }
   };
 
+  const savingRef = useRef(false);
   const handleSavePreview = async (replace = true) => {
+    // A fast double-click got past the disabled button and saved twice.
+    if (savingRef.current) return;
     if (!activeFarmId) {
       toast.error("No farm selected. Please select a farm before saving.");
       return;
@@ -326,6 +290,7 @@ function CropPlanPage() {
       toast.error("No plan to save. Please generate a plan first.");
       return;
     }
+    savingRef.current = true;
     setIsSaving(true);
     try {
       const res = await fetch(`${API_URL}/chat/sync-plan`, {
@@ -359,6 +324,7 @@ function CropPlanPage() {
       console.error("[CropPlan] Save failed:", err);
       toast.error(err.message || "Failed to save plan. Please try again.");
     } finally {
+      savingRef.current = false;
       setIsSaving(false);
     }
   };
@@ -502,7 +468,7 @@ function CropPlanPage() {
       };
     });
   }, [activePlan, planTasks]);
-  const cropName = activePlan ? `${activePlan.cropName}${activePlan.variety ? ` (${activePlan.variety})` : ""}` : "No active plan";
+  const cropName = activePlan ? `${prettyCropName(activePlan.cropName)}${activePlan.variety ? ` (${activePlan.variety})` : ""}` : "No active plan";
   const sowingDateObj = activePlan?.sowingDate ? new Date(activePlan.sowingDate) : null;
   const harvestDateObj = activePlan?.expectedHarvestDate ? new Date(activePlan.expectedHarvestDate) : null;
   const sowingDate = sowingDateObj && !isNaN(sowingDateObj) ? sowingDateObj.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—";
@@ -514,6 +480,67 @@ function CropPlanPage() {
   // Fetch RAG tips whenever the active stage changes
   const _activeCropName = activePlan?.cropName || "Soybean";
   const _activeStageForRag = cropStages?.find?.((s) => s.status === "active")?.stage || null;
+
+  // Yield, fertilizer and irrigation for the plan, using the farm's real
+  // state and soil test and the plan's current stage (fertilizer doses differ
+  // by stage: basal at sowing, top-dress in vegetative and flowering).
+  useEffect(() => {
+    if (!activePlan || !token) return;
+    let cancelled = false;
+    const stage = String(_activeStageForRag || "").toLowerCase();
+    const fertStage =
+      /land|soil correction|sowing|germination|establish/.test(stage) ? "Basal at sowing"
+      : /vegetative/.test(stage) ? "Vegetative"
+      : /flower|reproductive/.test(stage) ? "Flowering"
+      : null; // maturity / harvest: no more fertilizer
+    const finished = /maturity|harvest/.test(stage);
+    const run = async () => {
+      try {
+        const headers = { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
+        const planSeason = activePlan.season ? String(activePlan.season).split(" ")[0] : null;
+        const farmState = activeFarm?.location?.state || null;
+        const num = (v) => (v === null || v === undefined || v === "" ? undefined : Number(v));
+        // Fields without a real value are left out (the API rejects nulls).
+        const basePayload = Object.fromEntries(Object.entries({
+          Crop: activePlan.cropName,
+          Crop_Type: activePlan.cropName,
+          // Yield model was trained on hectares (1 acre = 0.4047 ha)
+          Area: activePlan.areaAcres ? activePlan.areaAcres * 0.4047 : undefined,
+          Field_Area_hectare: activePlan.areaAcres ? activePlan.areaAcres * 0.4047 : undefined,
+          Season: planSeason,
+          State: farmState,
+          Region: farmState,
+          Soil_Type: activeFarm?.soilType,
+          Soil_pH: num(activeFarm?.ph),
+          Nitrogen_Level: num(activeFarm?.nitrogen),
+          Phosphorus_Level: num(activeFarm?.phosphorus),
+          Potassium_Level: num(activeFarm?.potassium),
+          Organic_Carbon: num(activeFarm?.organicCarbon),
+          Crop_Growth_Stage: fertStage || undefined,
+        }).filter(([, v]) => v !== null && v !== undefined && !Number.isNaN(v)));
+        const post = (path) => fetch(`${API_URL}/${path}`, { method: "POST", headers, body: JSON.stringify(basePayload) })
+          .then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+        const [yieldData, fertData, irrigData] = await Promise.all([
+          farmState && planSeason ? post("predict_yield") : Promise.resolve({}),
+          fertStage ? post("recommend_fertilizer") : Promise.resolve({}),
+          post("predict_irrigation"),
+        ]);
+        if (cancelled) return;
+        const fert = fertData.recommended_fertilizer;
+        setAdvancedPredictions({
+          yield: yieldData.predicted_yield,
+          fertilizer: finished ? "None now — fertilizing is done for this crop"
+            : fert && !String(fert).startsWith("N/A") ? `${fert}${fertData.stage ? ` (${fertData.stage})` : ""}` : null,
+          irrigation: irrigData.irrigation_need,
+        });
+      } catch (err) {
+        console.error("Failed to fetch advanced predictions", err);
+      }
+    };
+    run();
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePlan, token, _activeStageForRag, activeFarm?.id]);
 
   useEffect(() => {
     if (!_activeStageForRag) return;
@@ -532,7 +559,6 @@ function CropPlanPage() {
       .catch(() => {})
       .finally(() => { if (!cancelled) setStageTipsLoading(false); });
     return () => { cancelled = true; };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [_activeCropName, _activeStageForRag]);
 
 
@@ -614,7 +640,7 @@ function CropPlanPage() {
     const currentStageName = activeStage?.stage || "Current stage";
     const farmName = activeFarm?.name || "Farm";
     const farmSoil = activeFarm?.soilType || "Not specified";
-    const farmWater = activeFarm?.waterResources?.length > 0 ? activeFarm.waterResources.join(", ") : "Rainfed";
+    const farmWater = activeFarm?.waterResources?.length > 0 ? activeFarm.waterResources.join(", ") : "Not specified";
     const farmArea = activePlan.areaAcres || activeFarm?.areaAcres || "—";
 
     const prompt = `I need agronomist guidance on my current crop plan:
@@ -756,7 +782,7 @@ Please analyze this stage of growth and provide actionable advice on:
                 <label className="mb-1 block text-xs font-medium text-muted-foreground">Crop Name</label>
                 <select required value={aiForm.cropName} onChange={e => setAiForm({...aiForm, cropName: e.target.value, companionCrop: ""})} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none">
                   <option value="">Select a crop...</option>
-                  {supportedCrops.map(crop => <option key={crop} value={crop}>{crop}</option>)}
+                  {supportedCrops.map(crop => <option key={crop} value={crop}>{prettyCropName(crop)}</option>)}
                 </select>
               </div>
               
@@ -784,7 +810,7 @@ Please analyze this stage of growth and provide actionable advice on:
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Water Source</span>
                   <span className="font-medium">
-                    {activeFarm?.waterResources?.length > 0 ? activeFarm.waterResources.join(", ") : "Rainfed"}
+                    {activeFarm?.waterResources?.length > 0 ? activeFarm.waterResources.join(", ") : "Not set"}
                   </span>
                 </div>
               </div>

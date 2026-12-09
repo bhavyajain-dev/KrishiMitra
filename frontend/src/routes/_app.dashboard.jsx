@@ -236,7 +236,7 @@ function Dashboard() {
             <p className="mt-2 max-w-lg text-sm text-muted-foreground">
               {activeFarm
                 ? <><span className="font-semibold text-foreground">{activeFarm.name}</span> {cropIntro}</>
-                : "Welcome back! Add your first farm to get started with your personalized dashboard."}
+                : "Welcome! Add your first farm to get started with your personalized dashboard."}
             </p>
             <div className="mt-5 flex flex-wrap gap-2.5">
               <Link
@@ -302,7 +302,7 @@ function Dashboard() {
       {/* Stat cards */}
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard to="/farms" label="Total farms" value={String(farms.length)} hint={farms.length ? `${totalArea.toFixed(1)} acres in total` : "Add your first farm"} tone="primary" bar={farms.length > 0 ? 100 : 0} />
-        <StatCard to="/crop-plan" label="Crop plan progress" value={`${cropProgress}%`} hint={cropPlan?.cropName ? `${cropPlan.cropName} · ${cropProgressHint}` : cropProgressHint} tone="cyan" bar={cropProgress} />
+        <StatCard to="/crop-plan" label="Crop plan progress" value={cropPlan ? `${cropProgress}%` : "—"} hint={cropPlan?.cropName ? `${cropPlan.cropName} · ${cropProgressHint}` : cropProgressHint} tone="cyan" bar={cropProgress} />
         <StatCard to="/alerts" label="Risk alerts" value={String(alerts.length)} hint={alerts.length > 0 ? `${alerts.filter(a => a.severity === "critical").length} critical` : "No alerts"} tone="warning" />
         <StatCard
           to="/expenses"
@@ -363,7 +363,7 @@ function Dashboard() {
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold">{a.title}</span>
                   <span className="shrink-0 text-[10px] opacity-70">
-                    {a.createdAt ? new Date(a.createdAt).toLocaleDateString() : ""}
+                    {(a.created_at || a.createdAt) ? new Date(a.created_at || a.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : ""}
                   </span>
                 </div>
                 <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-foreground/70">

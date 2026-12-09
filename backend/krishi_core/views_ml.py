@@ -225,7 +225,9 @@ Keep it conversational, encouraging, and formatted in plain text (no markdown fo
 """
             # Gemini took 7-13 s for even a one-word reply on busy days, so an
             # 8 s limit meant the summary was almost never written by the AI.
-            llm_summary_resp = llm_service.generate_response(prompt, force_json=False, timeout=(3.0, 15.0), budget=20)
+            # 10 s per model, 25 s in all: a slow first model still leaves
+            # time for the next one (15 s + 20 s total left it none).
+            llm_summary_resp = llm_service.generate_response(prompt, force_json=False, timeout=(3.0, 10.0), budget=25)
             if isinstance(llm_summary_resp, dict) and 'error' not in llm_summary_resp:
                 llm_summary = llm_summary_resp.get('answer', llm_summary_resp.get('text', str(llm_summary_resp)))
             elif isinstance(llm_summary_resp, str) and llm_summary_resp.strip() and "AI service is currently unavailable" not in llm_summary_resp:
@@ -648,23 +650,38 @@ class PredictDiseaseView(APIView):
             gemini_model = configured_model
             # API key goes in a header, never the URL (URLs end up in error
             # messages and logs, which would leak the key).
-            gemini_headers = {"Content-Type": "application/json", "x-goog-api-key": gemini_key}
+            from krishi_core.services.ai_engine.gemini_client import (
+                gemini_url, gemini_headers as _gemini_headers, note_status, location_blocked)
+            gemini_headers = _gemini_headers(gemini_key)
+            # 80 s in all across models: gunicorn kills a request at 120 s, and
+            # 5 models x 45 s each could run far past that.
+            deadline = time.monotonic() + 80
             for candidate_model in model_candidates:
+                remaining = deadline - time.monotonic()
+                if remaining < 5:
+                    break
                 gemini_model = candidate_model
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{candidate_model}:generateContent"
+                url = gemini_url(candidate_model)
                 try:
-                    candidate_res = requests.post(url, json=payload, headers=gemini_headers, timeout=(5.0, 45.0))
+                    candidate_res = requests.post(url, json=payload, headers=gemini_headers, timeout=(5.0, min(45.0, remaining)))
+                    note_status(candidate_model, candidate_res)
                     if candidate_res.status_code == 200:
                         res = candidate_res
                         break
-                    if candidate_res.status_code in (429, 503):
+                    if location_blocked(candidate_res):
+                        res = candidate_res
+                        break  # same answer for every model
+                    if candidate_res.status_code in (429, 503) and deadline - time.monotonic() > 10:
                         time.sleep(0.5)
-                        candidate_res = requests.post(url, json=payload, headers=gemini_headers, timeout=(5.0, 45.0))
+                        candidate_res = requests.post(url, json=payload, headers=gemini_headers,
+                                                      timeout=(5.0, min(45.0, max(5.0, deadline - time.monotonic()))))
+                        note_status(candidate_model, candidate_res)
                         if candidate_res.status_code == 200:
                             res = candidate_res
                             break
                     res = candidate_res
-                except (requests.Timeout, requests.RequestException):
+                except requests.RequestException as exc:
+                    note_status(candidate_model, exc=exc)
                     continue
 
             if res is None:
@@ -685,6 +702,9 @@ class PredictDiseaseView(APIView):
                     err_msg = "The AI vision model is temporarily overloaded. Please retry in a few seconds."
                 elif res.status_code in (401, 403):
                     err_msg = "Gemini API credentials invalid or unauthorized. Please verify the backend environment."
+                elif location_blocked(res):
+                    err_msg = ("Google's AI service is refusing requests from this server's location right now. "
+                               "Leaf scanning will work again once the server reaches Google from a supported region.")
                 elif res.status_code == 404:
                     err_msg = f"Configured Gemini model '{gemini_model}' is unavailable."
                 else:
@@ -818,7 +838,7 @@ class PredictDiseaseView(APIView):
                     if hits:
                         kb_doc = hits[0]
                         if kb_doc and len(kb_doc) > 20 and kb_doc not in treatment:
-                            treatment += f"\n\n**Verified KB Advisory:** {kb_doc}"
+                            treatment += f"\n\nFrom the KrishiMitra knowledge base: {kb_doc}"
             except Exception:
                 pass
 

@@ -1283,10 +1283,41 @@ class SyncPlanAreaAndReplaceTests(TestCase):
     def test_replace_retires_old_plan_and_keep_does_not(self):
         from krishi_core.models import CropPlan
         self.c.post("/api/chat/sync-plan", {"farmId": self.farm, "syncData": self.plan, "areaAcres": 1}, format="json")
-        self.c.post("/api/chat/sync-plan", {"farmId": self.farm, "syncData": self.plan, "areaAcres": 1, "replace": False}, format="json")
+        wheat = {"cropPlan": {**self.plan["cropPlan"], "cropName": "Wheat"}}
+        self.c.post("/api/chat/sync-plan", {"farmId": self.farm, "syncData": wheat, "areaAcres": 1, "replace": False}, format="json")
         self.assertEqual(CropPlan.objects.filter(farm_id=self.farm, status="active").count(), 2)
         self.c.post("/api/chat/sync-plan", {"farmId": self.farm, "syncData": self.plan, "areaAcres": 1, "replace": True}, format="json")
         self.assertEqual(CropPlan.objects.filter(farm_id=self.farm, status="active").count(), 1)
+
+
+class SyncPlanGuardTests(SyncPlanAreaAndReplaceTests):
+    def test_double_save_keeps_one_plan(self):
+        from krishi_core.models import CropPlan
+        for _ in range(2):
+            res = self.c.post("/api/chat/sync-plan", {"farmId": self.farm, "syncData": self.plan, "areaAcres": 1}, format="json")
+            self.assertEqual(res.status_code, 200)
+        self.assertEqual(CropPlan.objects.filter(farm_id=self.farm, status="active").count(), 1)
+        self.assertTrue(res.data.get("duplicate"))
+
+    def test_plans_must_fit_the_farm(self):
+        res = self.c.post("/api/chat/sync-plan", {"farmId": self.farm, "syncData": self.plan, "areaAcres": 3}, format="json")
+        self.assertEqual(res.status_code, 200)
+        wheat = {"cropPlan": {**self.plan["cropPlan"], "cropName": "Wheat"}}
+        res = self.c.post("/api/chat/sync-plan", {"farmId": self.farm, "syncData": wheat, "areaAcres": 1}, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("0.5 of 3.5 acres", res.data["message"])
+
+    def test_missing_crop_or_dates_rejected(self):
+        bad = {"cropPlan": {**self.plan["cropPlan"], "sowingDate": None}}
+        res = self.c.post("/api/chat/sync-plan", {"farmId": self.farm, "syncData": bad, "areaAcres": 1}, format="json")
+        self.assertEqual(res.status_code, 400)
+
+    def test_season_from_sowing_month(self):
+        from krishi_core.views import _season_for
+        self.assertEqual(_season_for("2026-11-18"), "Rabi 2026–27")
+        self.assertEqual(_season_for("2027-01-05"), "Rabi 2026–27")
+        self.assertEqual(_season_for("2026-07-01"), "Kharif 2026")
+        self.assertEqual(_season_for("2026-04-01"), "Zaid 2026")
 
 
 class FarmFilterTests(TestCase):
@@ -1647,3 +1678,72 @@ class HealthGeminiStatusTests(TestCase):
         self.assertTrue(last)
         self.assertTrue(all(v["code"] == 503 and v["status"] == "UNAVAILABLE" for v in last.values()))
         self.assertNotIn("secret-test-key", str(res.data))
+
+
+class LocalPassFixesTests(TestCase):
+    def setUp(self):
+        from krishi_core.models import Farm
+        self.user = User.objects.create_user(username="pass@example.com", email="pass@example.com", password="x-Pass-123")
+        self.farm = Farm.objects.create(owner=self.user, name="F", areaAcres=2)
+        self.c = APIClient()
+        self.c.force_authenticate(self.user)
+
+    def test_summary_is_saved_and_newest_first(self):
+        for i, src in enumerate(("rules", "ai")):
+            res = self.c.post("/api/recommendations", {
+                "farm": self.farm.id, "season": "Rabi", "cropOptions": [{"cropName": f"C{i}"}],
+                "llmSummary": f"summary {i}", "summarySource": src}, format="json")
+            self.assertEqual(res.status_code, 201, res.data)
+        data = self.c.get(f"/api/recommendations?farm={self.farm.id}").data
+        rows = data.get("results", data) if isinstance(data, dict) else data
+        self.assertEqual(rows[0]["llmSummary"], "summary 1")
+        self.assertEqual(rows[0]["summarySource"], "ai")
+
+    def test_companion_only_known_pairs(self):
+        self.assertEqual(self.c.get("/api/crop-plans/companion-suggestions?crop=Mustard").data, ["Chickpea", "Wheat"])
+        self.assertEqual(self.c.get("/api/crop-plans/companion-suggestions?crop=Fennel").data, [])
+
+    def test_farming_mode_reaches_ai_context(self):
+        from krishi_core.views import _farmer_context
+        self.user.farmingMode = "organic"
+        self.user.save()
+        ctx = _farmer_context(self.user)
+        self.assertIn("ORGANIC", ctx)
+        self.assertIn("Never recommend synthetic", ctx)
+
+
+class GeminiRelayTests(TestCase):
+    def test_relay_url_and_token_used_when_set(self):
+        from krishi_core.services.ai_engine import gemini_client
+
+        class Ok:
+            status_code = 200
+            def json(self):
+                return {"candidates": [{"content": {"parts": [{"text": "Hi"}]}}]}
+
+        seen = {}
+        def fake_post(url, **kw):
+            seen["url"], seen["headers"] = url, kw["headers"]
+            return Ok()
+
+        with self.settings(GEMINI_API_KEY="k", GEMINI_BASE_URL="https://relay.example.workers.dev/",
+                           GEMINI_PROXY_TOKEN="tok"), patch.object(gemini_client.requests, "post", side_effect=fake_post):
+            self.assertEqual(gemini_client.gemini_generate("q")[0], "Hi")
+        self.assertTrue(seen["url"].startswith("https://relay.example.workers.dev/v1beta/models/"))
+        self.assertEqual(seen["headers"]["X-Proxy-Token"], "tok")
+
+        with self.settings(GEMINI_API_KEY="k", GEMINI_BASE_URL="", GEMINI_PROXY_TOKEN=""), \
+                patch.object(gemini_client.requests, "post", side_effect=fake_post):
+            gemini_client.gemini_generate("q")
+        self.assertTrue(seen["url"].startswith("https://generativelanguage.googleapis.com/"))
+        self.assertNotIn("X-Proxy-Token", seen["headers"])
+
+    def test_location_block_detected(self):
+        from krishi_core.services.ai_engine.gemini_client import location_blocked
+
+        class Blocked:
+            status_code = 400
+            def json(self):
+                return {"error": {"status": "FAILED_PRECONDITION", "message": "User location is not supported for the API use."}}
+
+        self.assertTrue(location_blocked(Blocked()))
