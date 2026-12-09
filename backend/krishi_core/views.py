@@ -1621,6 +1621,15 @@ def _farmer_context(user, farm_id=None, weather=None):
                     else f"sowing planned in {1 - day} days")
             lines.append(f"  Active crop plan: {plan.cropName} ({plan.season}) on {plan.areaAcres:g} acres, "
                          f"sown {sow:%d %b %Y}, {when}, expected harvest {harvest:%d %b %Y}.")
+            # The plan's own stage, so the AI doesn't guess it from the day
+            # count (it called day 22 of fennel "vegetative" while the plan
+            # was still in germination).
+            current, upcoming = _plan_stage(plan, today)
+            if current:
+                stage_txt = f"  Current stage (from the plan): {current}"
+                if upcoming:
+                    stage_txt += f"; next: {upcoming[0]} from {upcoming[1]:%d %b}"
+                lines.append(stage_txt + ".")
     if isinstance(weather, dict):
         bits = []
         for key, label, unit in (("temp", "temperature", "°C"), ("humidity", "humidity", "%"),
@@ -1631,6 +1640,31 @@ def _farmer_context(user, farm_id=None, weather=None):
         if bits:
             lines.append("Live weather at the farm: " + ", ".join(bits) + ".")
     return "\n".join(lines)
+
+
+def _plan_stage(plan, today):
+    """(current stage name, (next stage name, start date) or None) from the
+    plan's dated milestones."""
+    dated = []
+    for m in plan.milestones or []:
+        if not isinstance(m, dict):
+            continue
+        name = m.get('stage') or m.get('name')
+        try:
+            d = datetime.strptime(str(m.get('plannedDate'))[:10], "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        if name:
+            dated.append((d, name))
+    dated.sort()
+    current = None
+    upcoming = None
+    for d, name in dated:
+        if d <= today:
+            current = name
+        elif upcoming is None:
+            upcoming = (name, d)
+    return current, upcoming
 
 
 def _chat_history_text(user, session_id, limit=6):

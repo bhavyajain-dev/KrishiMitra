@@ -1747,3 +1747,20 @@ class GeminiRelayTests(TestCase):
                 return {"error": {"status": "FAILED_PRECONDITION", "message": "User location is not supported for the API use."}}
 
         self.assertTrue(location_blocked(Blocked()))
+
+
+class PlanStageContextTests(TestCase):
+    def test_current_and_next_stage_from_milestones(self):
+        from datetime import date
+        from types import SimpleNamespace
+        from krishi_core.views import _plan_stage
+        plan = SimpleNamespace(milestones=[
+            {"stage": "Vegetative Growth", "plannedDate": "2026-12-10"},
+            {"stage": "Sowing", "plannedDate": "2026-11-18"},
+            {"stage": "Germination & Establishment", "plannedDate": "2026-11-22"},
+        ])
+        current, nxt = _plan_stage(plan, date(2026, 12, 9))
+        self.assertEqual(current, "Germination & Establishment")
+        self.assertEqual(nxt[0], "Vegetative Growth")
+        self.assertEqual(_plan_stage(plan, date(2026, 12, 10))[0], "Vegetative Growth")
+        self.assertEqual(_plan_stage(SimpleNamespace(milestones=[]), date(2026, 12, 9)), (None, None))

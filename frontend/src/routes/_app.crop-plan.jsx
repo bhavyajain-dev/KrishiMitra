@@ -488,12 +488,15 @@ function CropPlanPage() {
     if (!activePlan || !token) return;
     let cancelled = false;
     const stage = String(_activeStageForRag || "").toLowerCase();
+    // Basal dose goes in at land preparation / sowing; germination needs no
+    // new fertilizer (the next dose is the vegetative top-dress).
     const fertStage =
-      /land|soil correction|sowing|germination|establish/.test(stage) ? "Basal at sowing"
+      /land|soil correction|sowing/.test(stage) ? "Basal at sowing"
       : /vegetative/.test(stage) ? "Vegetative"
       : /flower|reproductive/.test(stage) ? "Flowering"
-      : null; // maturity / harvest: no more fertilizer
+      : null;
     const finished = /maturity|harvest/.test(stage);
+    const betweenDoses = /germination|establish/.test(stage);
     const run = async () => {
       try {
         const headers = { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
@@ -530,6 +533,7 @@ function CropPlanPage() {
         setAdvancedPredictions({
           yield: yieldData.predicted_yield,
           fertilizer: finished ? "None now — fertilizing is done for this crop"
+            : betweenDoses ? "None now — the basal dose went in at sowing; next is the top-dress in the vegetative stage"
             : fert && !String(fert).startsWith("N/A") ? `${fert}${fertData.stage ? ` (${fertData.stage})` : ""}` : null,
           irrigation: irrigData.irrigation_need,
         });
