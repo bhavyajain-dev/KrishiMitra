@@ -446,7 +446,8 @@ function FarmsPage() {
                        : (payload.season === "kharif" ? "Kharif" : "Rabi"),
         // Saved whole so the page shows exactly what was generated.
         cropOptions: results,
-        llmSummary: llmSummary
+        llmSummary: llmSummary || "",
+        summarySource: data.summarySource || "",
       });
       
       toast.success("Analysis complete and saved!");
@@ -570,7 +571,8 @@ function FarmsPage() {
             {[
               [String(farms.length), "Farms"],
               [`${totalArea.toFixed(1)} ac`, "Total area"],
-              [String(farms.filter(f => f.waterResources?.length > 0).length), "Irrigated"],
+              // Irrigated = has a water source other than rain alone.
+              [String(farms.filter(f => (f.waterResources || []).some((w) => w !== "Rainfed")).length), "Irrigated"],
             ].map(([v, l]) => (
               <div key={l}>
                 <div className="font-display text-lg font-bold text-cyan">{v}</div>
@@ -610,7 +612,7 @@ function FarmsPage() {
 
             <div className="mt-4 grid grid-cols-2 gap-2.5 text-xs">
               <InfoChip icon={Ruler} label="Area" value={`${f.areaAcres} ${Number(f.areaAcres) === 1 ? "acre" : "acres"}`} />
-              <InfoChip icon={Droplets} label="Water Source" value={Array.isArray(f.waterResources) && f.waterResources.length > 0 ? f.waterResources.join(', ') : "Rainfed"} />
+              <InfoChip icon={Droplets} label="Water Source" value={Array.isArray(f.waterResources) && f.waterResources.length > 0 ? f.waterResources.join(', ') : "Not set"} />
               <InfoChip icon={Sprout} label="Crop" value={planCropByFarm[f._id || f.id] || f.currentCrop || "None (fallow)"} />
               <InfoChip icon={Satellite} label="Soil" value={f.soilType ? f.soilType.charAt(0).toUpperCase() + f.soilType.slice(1) : "Other"} />
             </div>

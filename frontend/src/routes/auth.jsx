@@ -1081,6 +1081,9 @@ function AuthPage() {
                               {showSignupPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                             </button>
                           </div>
+                          <p className="mt-1 text-[10px] leading-snug text-muted-foreground">
+                            8+ characters with uppercase, lowercase, number and symbol.
+                          </p>
                         </div>
 
                         <div>

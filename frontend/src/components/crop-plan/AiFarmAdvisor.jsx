@@ -53,7 +53,9 @@ export function AiFarmAdvisor({ cropName, stageName, stageTips, lat, lon, onCons
     } else {
       insights.push({
         icon: <Droplet className="w-3.5 h-3.5 text-warning" />,
-        text: `Mostly dry for the next 2 days (rain chance up to ${Math.round(forecast.rainPct)}%). Irrigate as scheduled.`,
+        text: Math.round(forecast.rainPct) <= 0
+          ? "No rain expected in the next 2 days. Irrigate as scheduled."
+          : `Mostly dry for the next 2 days (rain chance at most ${Math.round(forecast.rainPct)}%). Irrigate as scheduled.`,
       });
     }
     if (forecast.maxTemp != null && forecast.maxTemp >= 35) {
