@@ -817,7 +817,7 @@ Instructions:
                   <div>
                     <div className="font-semibold">{sky.label}</div>
                     <div className="mt-0.5 text-xs text-white/80">
-                      {active.current.rainChance > 30 ? "Expect showers or rain soon." : "Clear conditions expected."}
+                      {active.current.rainChance > 30 ? "Expect showers or rain soon." : "No rain expected soon."}
                     </div>
                   </div>
                 </div>

@@ -141,6 +141,10 @@ class Recommendation(models.Model):
     budgetRs = models.FloatField(null=True, blank=True)
     season = models.CharField(max_length=100)
     cropOptions = models.JSONField(default=list, blank=True)
+    # The summary shown above the results (it was never stored, so it
+    # vanished on reload) and who wrote it: "ai" (Gemini) or "rules".
+    llmSummary = models.TextField(blank=True, default="")
+    summarySource = models.CharField(max_length=10, blank=True, default="")
     selectedCrop = models.CharField(max_length=100, null=True, blank=True)
     generatedAt = models.DateTimeField(auto_now_add=True)
     created_at = models.DateTimeField(auto_now_add=True)

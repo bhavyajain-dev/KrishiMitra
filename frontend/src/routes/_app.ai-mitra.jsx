@@ -351,7 +351,15 @@ function Message({ msg, onEdit, onRetry }) {
   const [editing, setEditing] = useState(false);
   const [editText, setEditText] = useState(msg.text);
   const [elapsed, setElapsed] = useState(0);
-  const time = new Date(parseInt(msg.id) || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  // Saved messages carry their real time; new ones use a millisecond id.
+  // (A saved message's id is a small database number, which read as 1970.)
+  const idMs = parseInt(msg.id, 10);
+  const when = msg.createdAt ? new Date(msg.createdAt) : new Date(idMs > 1e12 ? idMs : Date.now());
+  const sameDay = when.toDateString() === new Date().toDateString();
+  const time = sameDay
+    ? when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : when.toLocaleDateString("en-IN", { day: "numeric", month: "short" }) + ", " +
+      when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
   useEffect(() => {
     let t;
@@ -1354,6 +1362,7 @@ function AiMitraPage() {
       const normalized = (Array.isArray(history) ? history : []).map(m => ({
         id: String(m.id || m._id || `${Date.now()}-${Math.random()}`),
         role: m.role, text: m.text || m.content || "", isLoading: false,
+        createdAt: m.timestamp || m.created_at || null,
       }));
       setMessages(normalized);
       sessionId.current = sid;

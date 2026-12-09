@@ -34,6 +34,12 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      # Optional Gemini relay (deploy/gemini-proxy) if Google blocks the
+      # server's location. Leave unset to call Google directly.
+      - key: GEMINI_BASE_URL
+        sync: false
+      - key: GEMINI_PROXY_TOKEN
+        sync: false
       - key: CORS_ALLOWED_ORIGINS  # your frontend URL(s), comma-separated
         sync: false
       - key: BREVO_API_KEY         # Render free blocks SMTP; Brevo sends over HTTPS

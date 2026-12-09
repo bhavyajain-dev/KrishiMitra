@@ -123,11 +123,14 @@ export function RecommendationsView() {
     setError(null);
     try {
       const data = await fetchScoped("/recommendations");
-      const latest = Array.isArray(data) ? data.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))[0] : null;
+      // Newest first. The API field is created_at; sorting on createdAt (always
+      // missing) kept the oldest analysis on screen after every reload.
+      const when = (r) => new Date(r.created_at || r.createdAt || r.generatedAt || 0).getTime() || Number(r.id) || 0;
+      const latest = Array.isArray(data) ? [...data].sort((a, b) => when(b) - when(a))[0] : null;
       if (latest?.cropOptions?.length) {
         setResults(latest.cropOptions);
         setLlmSummary(latest.llmSummary || null);
-        setSummarySource(null);
+        setSummarySource(latest.summarySource || null);
       } else {
         setResults(null);
         setLlmSummary(null);
@@ -212,7 +215,8 @@ export function RecommendationsView() {
             farm: activeFarmId,
             season: payload.season,
             cropOptions: recs,
-            llmSummary: summary,
+            llmSummary: summary || "",
+            summarySource: data.summarySource || "",
           });
           toast.success(`Generated recommendations for ${activeFarm?.name || "your farm"}`);
         } catch (e) {
