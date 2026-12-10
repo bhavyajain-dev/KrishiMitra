@@ -248,11 +248,13 @@ function FormattedText({ text }) {
       continue;
     }
 
-    // Heading 3
-    if (line.startsWith("### ")) {
+    // Heading 3 (and 4-6: Gemini sometimes writes "#### 1. ...", which
+    // used to show with its hashes)
+    const deep = line.match(/^#{3,6} (.*)$/);
+    if (deep) {
       out.push(
         <h3 key={i} className="mt-5 mb-2 font-display text-sm font-bold text-foreground tracking-tight">
-          <span dangerouslySetInnerHTML={{ __html: fmt(line.replace("### ", "").replace(/\*\*/g, "")) }} />
+          <span dangerouslySetInnerHTML={{ __html: fmt(deep[1].replace(/\*\*/g, "")) }} />
         </h3>
       );
       i++; continue;

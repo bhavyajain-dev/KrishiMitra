@@ -630,7 +630,10 @@ class PredictDiseaseView(APIView):
                 ],
                 "generationConfig": {
                     "temperature": 0.2,
-                    "maxOutputTokens": 1024,
+                    # Strict JSON: free text with an unescaped quote broke the
+                    # parse and cut the treatment off mid-sentence.
+                    "responseMimeType": "application/json",
+                    "maxOutputTokens": 2048,
                 }
             }
 
@@ -775,9 +778,12 @@ class PredictDiseaseView(APIView):
                 crop_match = re.search(r'"crop"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"?', clean_text)
                 status_match = re.search(r'"status"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"?', clean_text)
                 conf_match = re.search(r'"confidence"\s*:\s*([0-9]*\.?[0-9]+)', clean_text)
-                treatment_match = re.search(r'"treatment"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"?', clean_text)
-                symptoms_match = re.search(r'"symptoms"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"?', clean_text)
-                preventive_match = re.search(r'"preventive_measures"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"?', clean_text)
+                # Long text fields: read up to the next key (or the end), so a
+                # stray quote inside the text doesn't cut it short.
+                _next = r'(?:"\s*,\s*"(?:is_plant|is_clear|crop|disease|status|confidence|symptoms|treatment|preventive_measures)"|"\s*\}?\s*$)'
+                treatment_match = re.search(r'"treatment"\s*:\s*"(.*?)' + _next, clean_text, re.S)
+                symptoms_match = re.search(r'"symptoms"\s*:\s*"(.*?)' + _next, clean_text, re.S)
+                preventive_match = re.search(r'"preventive_measures"\s*:\s*"(.*?)' + _next, clean_text, re.S)
 
                 if disease_match and disease_match.group(1).strip():
                     disease_name = disease_match.group(1).strip()

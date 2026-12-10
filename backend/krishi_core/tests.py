@@ -1764,3 +1764,41 @@ class PlanStageContextTests(TestCase):
         self.assertEqual(nxt[0], "Vegetative Growth")
         self.assertEqual(_plan_stage(plan, date(2026, 12, 10))[0], "Vegetative Growth")
         self.assertEqual(_plan_stage(SimpleNamespace(milestones=[]), date(2026, 12, 9)), (None, None))
+
+
+class MarketCommodityFilterTests(TestCase):
+    def test_exact_commodity_then_partial(self):
+        from krishi_core.models import MarketPrice
+        for i, c in enumerate(("Onion", "Onion Green")):
+            MarketPrice.objects.create(state="Maharashtra", district="Pune", market=f"M{i}", commodity=c,
+                                       arrival_date="18/11/2026", modal_price=100 + i)
+        names = {r["commodity"] for r in APIClient().get("/api/market/prices?commodity=Onion").data["records"]}
+        self.assertEqual(names, {"Onion"})
+        names = {r["commodity"] for r in APIClient().get("/api/market/prices?commodity=onio").data["records"]}
+        self.assertEqual(names, {"Onion", "Onion Green"})
+
+
+class ChatFallbackNotesTests(TestCase):
+    """When Gemini can't answer, only notes about a crop the question names
+    are shown; otherwise just the retry message."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="fb@example.com", email="fb@example.com", password="x-Pass-123")
+        self.c = APIClient()
+        self.c.force_authenticate(self.user)
+
+    def _ask(self, msg, docs):
+        with patch("krishi_core.views.gemini_generate", return_value=(None, None)), \
+                patch("krishi_core.services.kb_search.search", return_value=docs), \
+                patch("krishi_core.views.synthesize_contextual_advisory", return_value=None):
+            res = self.c.post("/api/chat", {"message": msg, "sessionId": "fb-1"}, format="json")
+            return b"".join(res.streaming_content).decode()
+
+    def test_unrelated_notes_not_shown(self):
+        out = self._ask("Which crops suit black soil in Pune?", ["Treatment for Apple - Black rot: remove leaves."])
+        self.assertNotIn("Apple", out)
+        self.assertIn("Retry", out)
+
+    def test_notes_for_named_crop_shown(self):
+        out = self._ask("How do I water fennel now?", ["Crop: Fennel | Stage: Vegetative Growth\\nIrrigation: light."])
+        self.assertIn("Fennel", out)

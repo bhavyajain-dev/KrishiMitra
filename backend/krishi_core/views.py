@@ -1248,6 +1248,16 @@ class CropPlanViewSet(OwnerViewSet):
         # Alfalfa, Cowpea" labelled as recommended for any crop.
         return Response(matrix.get(crop, []))
 
+def _commodity_filter(qs, commodity):
+    """Exact commodity when it exists ("Onion" must not also return "Onion
+    Green"); otherwise a partial match for typed searches."""
+    name = str(commodity or "").strip()
+    if not name:
+        return qs
+    exact = qs.filter(commodity__iexact=name)
+    return exact if exact.exists() else qs.filter(commodity__icontains=name)
+
+
 def _safe_limit(raw, default, maximum):
     """Parse a ?limit= value; junk falls back to the default instead of a 500."""
     try:
@@ -1276,7 +1286,7 @@ class MarketPriceViewSet(viewsets.ReadOnlyModelViewSet):
         if market_q:
             qs = qs.filter(market__iexact=market_q)
         if commodity:
-            qs = qs.filter(commodity__icontains=commodity)
+            qs = _commodity_filter(qs, commodity)
         return qs[:limit]
 
     def list(self, request, *args, **kwargs):
@@ -1335,7 +1345,7 @@ def market_history(request):
     market_q = request.query_params.get('market')
 
     if commodity:
-        qs = qs.filter(commodity__icontains=commodity.strip())
+        qs = _commodity_filter(qs, commodity)
     if state:
         qs = qs.filter(state_q(state.strip()))
     if district:
@@ -1711,6 +1721,10 @@ def chat_stream(request):
         r"\s*(hi+|hello+|hey+|namaste|namaskar|kem cho|ram ram|thanks?|thank you|ok(ay)?|good (morning|evening|night))[\s!.?]*",
         user_msg, _re.I)) or len(user_msg.split()) < 2
     rag_context = ""
+    # Notes shown when the AI can't answer: only ones about a crop the
+    # question names (keyword matches alone showed "Apple black rot" for a
+    # question about black soil).
+    fallback_docs = []
     if not small_talk:
         try:
             from .services.kb_search import search as kb_search
@@ -1728,6 +1742,9 @@ def chat_stream(request):
             unique_docs = kb_search(user_msg, crop=detected_crop, stage_specific=is_stage_specific)
             if unique_docs:
                 rag_context = "\n\nContext from Knowledge Base:\n" + "\n---\n".join(unique_docs)
+                if detected_crop:
+                    fallback_docs = [d for d in unique_docs
+                                     if _re.search(r'\b' + detected_crop + r'\b', d.split("\n", 1)[0], _re.I)]
         except Exception:
             logger.warning("Knowledge-base search failed", exc_info=True)
 
@@ -2015,12 +2032,12 @@ Output ONLY a raw JSON object with this exact schema:
 
         # ── Tier 3: Direct ChromaDB Knowledge Base Fallback ───────────────────
         if not provider_used:
-            if rag_context and rag_context.strip():
+            if fallback_docs:
                 provider_used = "chroma_direct"
                 header = ("**AI Mitra couldn't get an answer from the AI service just now.** "
                           "Tap **Retry** in a minute.\n\n"
-                          "Meanwhile, these notes from the KrishiMitra knowledge base matched your question:\n\n")
-                body = header + rag_context.strip().removeprefix("Context from Knowledge Base:").strip()
+                          "Meanwhile, here are KrishiMitra's notes on this crop:\n\n")
+                body = header + "\n---\n".join(fallback_docs)
                 full_response = body
                 chunk_size = 64
                 for i in range(0, len(body), chunk_size):
@@ -2028,10 +2045,8 @@ Output ONLY a raw JSON object with this exact schema:
             else:
                 # ── Tier 4: Explicit Error Signaling (Service Unavailable) ────
                 provider_used = "none"
-                error_msg = (
-                    "The AI service is currently unavailable (offline, rate-limited, or unconfigured). "
-                    "Please check your network or try again shortly."
-                )
+                error_msg = ("AI Mitra couldn't get an answer from the AI service just now. "
+                             "Please tap Retry in a minute.")
                 yield f"data: {json.dumps({'error': error_msg})}\n\n"
 
         # SSE comment line (ignored by the app): where the time went.
