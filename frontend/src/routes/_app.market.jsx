@@ -535,33 +535,33 @@ Instructions:
                 ) : (
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={chartData} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-border)" />
                       <XAxis 
                         dataKey="date" 
                         axisLine={false}
                         tickLine={false}
-                        tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }}
+                        tick={{ fontSize: 11, fill: 'var(--color-muted-foreground)' }}
                         dy={10}
                       />
                       <YAxis 
                         axisLine={false}
                         tickLine={false}
-                        tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }}
+                        tick={{ fontSize: 11, fill: 'var(--color-muted-foreground)' }}
                         domain={['auto', 'auto']}
                       />
                       <Tooltip 
-                        contentStyle={{ borderRadius: '12px', border: '1px solid hsl(var(--border))', background: 'hsl(var(--background))' }}
-                        itemStyle={{ color: 'hsl(var(--primary))', fontWeight: 'bold' }}
+                        contentStyle={{ borderRadius: '12px', border: '1px solid var(--color-border)', background: 'var(--color-background)' }}
+                        itemStyle={{ color: 'var(--color-primary)', fontWeight: 'bold' }}
                         formatter={(val) => [`₹${val}`, 'Avg Modal Price']}
-                        labelStyle={{ color: 'hsl(var(--foreground))', marginBottom: '4px' }}
+                        labelStyle={{ color: 'var(--color-foreground)', marginBottom: '4px' }}
                       />
                       <Line 
                         type="monotone" 
                         dataKey="price" 
-                        stroke="hsl(var(--primary))" 
+                        stroke="var(--color-primary)" 
                         strokeWidth={3}
-                        dot={{ r: 4, fill: 'hsl(var(--background))', strokeWidth: 2 }}
-                        activeDot={{ r: 6, fill: 'hsl(var(--primary))' }}
+                        dot={{ r: 4, fill: 'var(--color-background)', strokeWidth: 2 }}
+                        activeDot={{ r: 6, fill: 'var(--color-primary)' }}
                       />
                     </LineChart>
                   </ResponsiveContainer>
@@ -578,7 +578,7 @@ Instructions:
                   {isHistoryView ? `Previous Prices: ${marketFilter}` : `Latest Prices: ${districtFilter || stateFilter || "All India"}`}
                 </h2>
                 <p className="text-xs text-muted-foreground">
-                  {isHistoryView ? `Historical log of ${commoditySearch || 'crops'} in ${marketFilter}` : `Current daily prices across different mandis`}
+                  {isHistoryView ? `Historical log of ${commoditySearch || 'crops'} in ${marketFilter}` : `Newest saved prices across different mandis`}
                 </p>
               </div>
               <div className="flex items-center gap-2">

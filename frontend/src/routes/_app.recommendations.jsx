@@ -428,7 +428,7 @@ export function RecommendationsView() {
                   <div className="space-y-0.5">
                     <div className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Expected Yield</div>
                     <div className="text-lg font-bold">{fmtKg(primary.expectedYieldKg)}</div>
-                    <div className="text-[10px] text-muted-foreground">{(() => { const a = Number(activeFarm?.areaAcres) || 2; return `for ${a} ${a === 1 ? "acre" : "acres"}`; })()}</div>
+                    <div className="text-[10px] text-muted-foreground">{(() => { const a = Number(activeFarm?.areaAcres) || 2; return `typical for ${a} ${a === 1 ? "acre" : "acres"}`; })()}</div>
                   </div>
                   <div className="space-y-0.5">
                     <div className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Est. Income</div>

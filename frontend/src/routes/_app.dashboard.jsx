@@ -54,11 +54,22 @@ function Dashboard() {
     fetchScoped("/crop-plans")
       .then((plans) => {
         if (cancelled || !Array.isArray(plans)) return;
-        setCropPlan(plans.find((p) => p.status === "active") || null);
+        const plan = plans.find((p) => p.status === "active") || null;
+        setCropPlan(plan);
+        // Plans made before tasks were saved have none yet: have the server
+        // create them, instead of saying "No tasks left" until the Crop Plan
+        // page is opened.
+        if (!plan || plan.tasks?.length || !token) return;
+        return fetch(`${API_URL}/crop-plans/${plan._id || plan.id}/adapt`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => { if (!cancelled && d?.plan) setCropPlan(d.plan); });
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [activeFarm, fetchScoped]);
+  }, [activeFarm, fetchScoped, token]);
 
   const cropIntro = (() => {
     if (cropPlan?.cropName) {
