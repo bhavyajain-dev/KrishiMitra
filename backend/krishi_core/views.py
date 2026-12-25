@@ -18,14 +18,14 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.hashers import make_password
 from .models import (
     User, Farm, CropPlan, MarketPrice, 
-    Recommendation, Alert, Expense, Notification,
+    Recommendation, Alert, Expense,
     WeatherCache, ChatMessage, PasswordResetOTP
 )
 from .serializers import (
     UserSerializer, FarmSerializer, CropPlanSerializer,
     MarketPriceSerializer, 
     RecommendationSerializer, AlertSerializer,
-    ExpenseSerializer, NotificationSerializer,
+    ExpenseSerializer, SaleSerializer,
     WeatherCacheSerializer, ChatMessageSerializer
 )
 from . import ml_loader
@@ -33,7 +33,9 @@ from .services.geocoding import _GEOCODE_CACHE, INDIAN_AGRI_CITIES, geocode_look
 from .services.ai_engine.gemini_client import gemini_generate
 from .services.market_sync import maybe_refresh_in_background, market_sync_status
 from .services.state_names import canonical_state, state_q
+from .services.task_engine import tasks_for_new_plan
 from .throttles import AIRateThrottle
+from . import login_guard
 
 logger = logging.getLogger(__name__)
 
@@ -240,9 +242,15 @@ def auth_login(request):
             'googleOnly': True,
         }, status=401)
 
+    ip = get_client_ip(request)
+    stop = login_guard.blocked(user_obj.pk, ip)
+    if stop:
+        return stop
     user = authenticate(request, username=user_obj.username, password=password)
     if not user:
+        login_guard.failed(user_obj.pk, ip)
         return Response({'message': 'Incorrect password. Please try again or reset your password.'}, status=401)
+    login_guard.succeeded(user_obj.pk, ip)
 
     if not user.isVerified:
         return Response({
@@ -579,7 +587,8 @@ def auth_update_profile(request):
     if 'settings' in data:
         if not isinstance(data['settings'], dict) or len(json.dumps(data['settings'], default=str)) > 20000:
             return bad('Settings must be an object.')
-        user.settings = data['settings']
+        # Merged, so saving one preference never wipes the others.
+        user.settings = {**(user.settings or {}), **data['settings']}
 
     try:
         user.save()
@@ -597,7 +606,12 @@ def auth_change_password(request):
     old_password = request.data.get('oldPassword')
     new_password = request.data.get('newPassword')
 
+    ip = get_client_ip(request)
+    stop = login_guard.blocked(user.pk, ip)
+    if stop:
+        return stop
     if not isinstance(old_password, str) or not user.check_password(old_password):
+        login_guard.failed(user.pk, ip)
         return Response({'message': 'Incorrect current password.'}, status=400)
 
     if not isinstance(new_password, str) or not new_password:
@@ -614,8 +628,10 @@ def auth_change_password(request):
     user.set_password(new_password)
     user.save()
     
-    # Optional: Keep user logged in after password change by re-issuing token, or let frontend handle it
-    return Response({'message': 'Password changed successfully.'})
+    login_guard.succeeded(user.pk, ip)
+    # Changing the password signs out every other device (CHECK_REVOKE_TOKEN);
+    # this one continues with a fresh token.
+    return Response({'message': 'Password changed successfully.', 'token': get_tokens_for_user(user)})
 
 
 def get_client_ip(request):
@@ -1154,54 +1170,95 @@ class CropPlanViewSet(OwnerViewSet):
             duration_days = 100
 
         start_day = int(round((start_percent / 100.0) * duration_days))
-
-        # Base date for calculating task calendar dates
-        base_date = plan.sowingDate if plan.sowingDate else timezone.now()
-
-        # Generate daily tasks from 02_crop_task_calendar.csv
-        tasks_csv = os.path.join(settings.BASE_DIR, 'krishi_core', 'data', '02_crop_task_calendar.csv')
-        generated_tasks = []
-        try:
-            df_tasks = pd.read_csv(tasks_csv)
-            crop_name = (plan.cropName or '').strip().lower()
-            crop_tasks = df_tasks[df_tasks['crop_name'].str.lower() == crop_name]
-            if crop_tasks.empty and crop_name:
-                crop_tasks = df_tasks[df_tasks['crop_name'].str.lower().str.contains(crop_name.split()[0])]
-            
-            if not crop_tasks.empty:
-                eligible_tasks = crop_tasks if start_percent == 0 else crop_tasks[crop_tasks['day_from_sowing_start'] >= start_day]
-                for _, row in eligible_tasks.iterrows():
-                    d_start = int(row['day_from_sowing_start'])
-                    task_date = (base_date + timedelta(days=d_start)).strftime("%Y-%m-%d")
-                    generated_tasks.append({
-                        "_id": f"t-{uuid.uuid4().hex[:8]}",
-                        "title": str(row['task']),
-                        "date": task_date,
-                        "category": str(row['task_category']).lower().replace(' ', '_'),
-                        "priority": str(row['priority']).lower(),
-                        "description": str(row['description']),
-                        "stage": str(row['stage']),
-                        "status": "pending"
-                    })
-        except Exception as e:
-            logger.error(f"Error loading tasks calendar: {e}")
-
-        # Update plan's seasonProgressPct and persist generated tasks
+        from .services.task_engine import build_tasks, to_date
+        plan.tasks = build_tasks(plan.cropName, plan.sowingDate, from_day=start_day)
+        plan.driftDays = 0
         plan.seasonProgressPct = start_percent
-        plan.tasks = generated_tasks
+        # Stages that ended before the chosen day are done.
+        reached = to_date(plan.sowingDate) + timedelta(days=start_day)
+        stages = sorted((m for m in plan.milestones or [] if isinstance(m, dict) and to_date(m.get('plannedDate'))),
+                        key=lambda m: str(m['plannedDate']))
+        for m, following in zip(stages, stages[1:]):
+            if to_date(following['plannedDate']) <= reached:
+                m['status'] = 'done'
         plan.save()
 
         return Response({
             'startDay': start_day,
             'durationDays': duration_days,
-            'tasksGenerated': len(generated_tasks)
+            'tasksGenerated': len(plan.tasks)
         })
+
+    @action(detail=True, methods=['post'], url_path='adapt')
+    def adapt(self, request, pk=None):
+        """Create missing tasks and adjust them to today's forecast. Called
+        when the Crop Plan page opens; safe to repeat."""
+        from .services.task_engine import adapt_plan, farm_daily_forecast
+        plan = self.get_object()
+        changes = adapt_plan(plan, farm_daily_forecast(plan.farm))
+        return Response({'plan': self.get_serializer(plan).data, 'changes': changes})
+
+    @action(detail=True, methods=['patch'], url_path=r'tasks/(?P<task_id>[\w-]+)')
+    def update_task(self, request, pk=None, task_id=None):
+        from .services.task_engine import STATUSES, set_task_status
+        status = request.data.get('status')
+        if status not in STATUSES:
+            return Response({'message': 'Status must be pending, done or skipped.'}, status=400)
+        with transaction.atomic():
+            # Locked: two quick ticks must not overwrite each other's change.
+            plan = self.get_queryset().select_for_update().filter(pk=pk).first() if str(pk).isdigit() else None
+            if plan is None:
+                return Response({'message': 'Crop plan not found.'}, status=404)
+            if plan.status != 'active':
+                return Response({'message': 'This crop plan is finished.'}, status=400)
+            if set_task_status(plan, task_id, status) is None:
+                return Response({'message': 'Task not found.'}, status=404)
+        return Response({'plan': self.get_serializer(plan).data})
+
+    @action(detail=True, methods=['post'], url_path='harvest')
+    def harvest(self, request, pk=None):
+        """Finish the crop: harvest date and yield, and optionally the first sale."""
+        import math
+        from .services.task_engine import to_date
+        plan = self.get_object()
+        if plan.status != 'active':
+            return Response({'message': 'This crop plan is already finished.'}, status=400)
+        day = to_date(request.data.get('harvestedOn'))
+        if day is None:
+            return Response({'message': 'Choose the harvest date.'}, status=400)
+        if day > timezone.localdate():
+            return Response({'message': 'The harvest date cannot be in the future.'}, status=400)
+        if day <= to_date(plan.sowingDate):
+            return Response({'message': 'The harvest date must be after the sowing date.'}, status=400)
+        try:
+            yield_kg = float(request.data.get('yieldKg'))
+        except (TypeError, ValueError):
+            yield_kg = float('nan')
+        if not math.isfinite(yield_kg) or not 0 < yield_kg <= 10000000:
+            return Response({'message': 'Enter the harvested quantity in kg.'}, status=400)
+
+        sale = None
+        if request.data.get('sale'):
+            if not isinstance(request.data['sale'], dict):
+                return Response({'message': 'sale must be an object.'}, status=400)
+            sale = SaleSerializer(data={**request.data['sale'], 'farm': plan.farm_id, 'cropPlan': plan.id,
+                                        'cropName': plan.cropName}, context={'request': request})
+            if not sale.is_valid():
+                return Response({'message': 'Check the sale details.', 'errors': sale.errors}, status=400)
+        with transaction.atomic():
+            plan.status, plan.harvestedOn, plan.actualYieldKg = 'completed', day, yield_kg
+            plan.seasonProgressPct = 100
+            plan.save()
+            if sale:
+                sale.save(owner=request.user)
+        return Response({'plan': self.get_serializer(plan).data, 'sale': sale.data if sale else None})
 
     @action(detail=True, methods=['post'], url_path='drop')
     def drop_plan(self, request, pk=None):
         plan = self.get_object()
+        removed = sum(t.get('status') == 'pending' for t in plan.tasks or [] if isinstance(t, dict))
         plan.delete()
-        return Response({'message': 'Plan dropped', 'tasksRemoved': 0})
+        return Response({'message': 'Plan dropped', 'tasksRemoved': removed})
 
 
 
@@ -1396,11 +1453,6 @@ class ExpenseViewSet(OwnerViewSet):
     serializer_class = ExpenseSerializer
 
 
-class NotificationViewSet(OwnerViewSet):
-    queryset = Notification.objects.all()
-    serializer_class = NotificationSerializer
-
-
 class ChatMessageViewSet(OwnerViewSet):
     queryset = ChatMessage.objects.all()
     serializer_class = ChatMessageSerializer
@@ -1591,6 +1643,9 @@ def _chat_image(value):
     return (mime, data), None
 
 
+REPLY_LANGUAGES = {"hi": "Hindi", "gu": "Gujarati", "mr": "Marathi"}
+
+
 def _farmer_context(user, farm_id=None, weather=None):
     """Plain-text summary of the farmer's own data for the AI prompt."""
     today = timezone.localdate()
@@ -1606,6 +1661,10 @@ def _farmer_context(user, farm_id=None, weather=None):
     }.get(getattr(user, "farmingMode", None))
     if mode_rule:
         lines.append(mode_rule)
+    reply_in = REPLY_LANGUAGES.get(getattr(user, "language", None))
+    if reply_in:
+        lines.append(f"Reply language: {reply_in}. Write the whole answer in simple {reply_in}, unless the farmer "
+                     "asks in another language. Keep numbers, units and product names (DAP, MOP, urea) as they are.")
     farms = Farm.objects.filter(owner=user, isActive=True)
     chosen = farms.filter(id=int(farm_id)).first() if str(farm_id or '').isdigit() else None
     farm_list = [chosen] if chosen else list(farms.order_by('-updated_at')[:3])
@@ -2159,6 +2218,8 @@ def chat_sync_plan(request):
             'sowingDate': plan_data.get('sowingDate'),
             'expectedHarvestDate': plan_data.get('expectedHarvestDate'),
             'milestones': milestones,
+            # The preview promised these; they used to be dropped here.
+            'tasks': tasks_for_new_plan(crop_name, plan_data.get('sowingDate'), sync_data.get('tasks')),
             'irrigationCycles': plan_data.get('irrigationCycles') or [],
             'fertilizerEvents': plan_data.get('fertilizerEvents') or [],
             'estimatedCost': plan_data.get('estimatedCost') or 0,
@@ -2173,7 +2234,9 @@ def chat_sync_plan(request):
                 CropPlan.objects.filter(owner=request.user, farm=farm, status='active').update(status='abandoned')
             plan_obj = serializer.save(owner=request.user)
 
-    return Response({'success': True})
+            tasks_generated = len(plan_obj.tasks)
+
+    return Response({'success': True, 'planId': plan_obj.id if plan_obj else None, 'tasksSaved': tasks_generated})
 
 
 @api_view(['GET'])

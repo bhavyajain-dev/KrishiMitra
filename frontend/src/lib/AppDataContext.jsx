@@ -1,4 +1,6 @@
 import { API_URL } from "@/lib/api";
+import { fetchWhenAwake } from "@/lib/serverWake";
+import { applyAccountLanguage } from "@/lib/i18n";
 import { createContext, useContext, useState, useEffect, useCallback } from "react";
 import { useRouter } from "@tanstack/react-router";
 
@@ -45,6 +47,8 @@ export function AppDataProvider({ children }) {
   const [notifications, setNotifications] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
+  // True once a request has failed in the way a sleeping server fails.
+  const [serverWaking, setServerWaking] = useState(false);
 
   const logout = () => {
     setToken(null);
@@ -116,14 +120,12 @@ export function AppDataProvider({ children }) {
 
   const fetchDashboardData = async () => {
     try {
-      // 1. Fetch Me
-      // A sleeping free server can take ~1 minute to answer; give up after
-      // 90 s so the page can offer "Try again" instead of spinning forever.
-      const slowOk = () => (typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(90000) : undefined);
-      const meRes = await fetch(`${API_URL}/auth/me`, {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: slowOk(),
-      });
+      // 1. Fetch Me. The free server sleeps when idle and can refuse requests
+      // for a few minutes while it wakes, so keep trying slowly (about 4
+      // minutes) before showing "Try again".
+      const auth = { headers: { Authorization: `Bearer ${token}` } };
+      const meRes = await fetchWhenAwake(`${API_URL}/auth/me`, auth, { onWaiting: () => setServerWaking(true) });
+      setServerWaking(false);
       if (meRes.status === 401) {
         logout();
         return;
@@ -138,7 +140,16 @@ export function AppDataProvider({ children }) {
           farmingMode: meData.user.farmingMode,
           phone: meData.user.phone,
           hasPassword: meData.user.hasPassword !== false,
+          emailAlerts: meData.user.settings?.emailAlerts === true,
         });
+        const picked = applyAccountLanguage(meData.user.language);
+        if (picked) {
+          fetch(`${API_URL}/auth/profile`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ language: picked }),
+          }).catch(() => {}); // this device keeps the language anyway
+        }
         if (meData.user.location && typeof meData.user.location === "string") {
           setUserLocation(prev => ({
             ...(typeof prev === "object" ? prev : {}),
@@ -157,10 +168,7 @@ export function AppDataProvider({ children }) {
       }
 
       // 2. Fetch ALL farms — no more grabbing just farms[0]
-      const farmsRes = await fetch(`${API_URL}/farms`, {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: slowOk(),
-      });
+      const farmsRes = await fetchWhenAwake(`${API_URL}/farms`, auth);
       if (!farmsRes.ok) throw new Error(`Farms request failed (${farmsRes.status})`);
       const farmsData = await farmsRes.json();
       // Normalize: Django uses `id`, frontend uses `_id`. Support both.
@@ -173,19 +181,29 @@ export function AppDataProvider({ children }) {
 
 
       // 4. Fetch Alerts and Notifications
-      const [alRes, noRes] = await Promise.all([
-        fetch(`${API_URL}/alerts`, { headers: { Authorization: `Bearer ${token}` } }),
-        fetch(`${API_URL}/notifications`, { headers: { Authorization: `Bearer ${token}` } })
-      ]);
-      const [alData, noData] = await Promise.all([alRes.json(), noRes.json()]);
-      setAlerts(Array.isArray(alData) ? alData : []);
-      setNotifications(Array.isArray(noData) ? noData : []);
-
+      const loadAlerts = async () => {
+        const [alData, noData] = await Promise.all(
+          ["alerts", "notifications"].map((p) => fetch(`${API_URL}/${p}`, auth).then((r) => r.json())),
+        );
+        setAlerts(Array.isArray(alData) ? alData : []);
+        setNotifications(Array.isArray(noData) ? noData : []);
+      };
+      await loadAlerts();
       setLoadError(null);
+
+      // Today's weather warnings and task reminders. The server runs this once
+      // a day per farmer; the page does not wait for it.
+      if (normalizedFarms.length > 0) {
+        fetch(`${API_URL}/daily-check`, { method: "POST", ...auth })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => (d?.ran ? loadAlerts() : null))
+          .catch(() => {});
+      }
     } catch (err) {
       console.error("Failed to load dashboard data", err);
-      setLoadError(err.message);
+      setLoadError(err.message === "offline" ? "offline" : "server");
     } finally {
+      setServerWaking(false);
       setIsLoading(false);
     }
   };
@@ -241,6 +259,11 @@ export function AppDataProvider({ children }) {
     return res.json();
   }, [token]);
 
+  // A new token for the same person (after changing the password).
+  const refreshToken = (newToken) => {
+    if (newToken) setToken(newToken);
+  };
+
   const login = (newToken) => {
     // Start every login clean: never show the previous user's location or
     // selected farm (e.g. if their session expired without a logout).
@@ -274,6 +297,8 @@ export function AppDataProvider({ children }) {
         logout,
         isLoading,
         loadError,
+        serverWaking,
+        refreshToken,
         retryLoad,
         fetchDashboardData,
         fetchScoped,

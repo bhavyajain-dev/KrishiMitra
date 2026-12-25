@@ -103,7 +103,7 @@ if DATABASE_URL:
             default=DATABASE_URL,
             conn_max_age=600,
             conn_health_checks=True,
-            ssl_require=True,
+            ssl_require=DATABASE_URL.startswith("postgres"),
         )
     }
 else:
@@ -141,6 +141,9 @@ SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(days=7),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=30),
     "AUTH_HEADER_TYPES": ("Bearer",),
+    # Tokens carry a fingerprint of the password hash, so changing or
+    # resetting a password signs out every other device.
+    "CHECK_REVOKE_TOKEN": True,
 }
 
 AUTH_PASSWORD_VALIDATORS = [
@@ -204,6 +207,9 @@ GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
 # ── Scheduler / Background Tasks Guard ─────────────────────────────────
 # Render free instances spin down after inactivity; default scheduler to disabled.
 ENABLE_SCHEDULER = os.getenv("ENABLE_SCHEDULER", "0") == "1"
+# Password for POST /api/jobs/daily, called once a day from outside the server
+# (.github/workflows/daily-checks.yml). Empty = that endpoint is switched off.
+JOB_TOKEN = os.getenv("JOB_TOKEN", "").strip()
 
 # ── General security headers (safe in every environment) ──────────────
 # Stop browsers from MIME-sniffing responses, and limit referrer leakage.

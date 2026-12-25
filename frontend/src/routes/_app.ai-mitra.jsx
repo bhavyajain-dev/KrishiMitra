@@ -393,8 +393,9 @@ function Message({ msg, onEdit, onRetry }) {
                   </span>
                 </div>
               )}
-              <div className="rounded-3xl bg-surface border border-border px-5 py-3.5 text-sm leading-7 text-foreground whitespace-pre-wrap">
-                {msg.text}
+              <div data-no-translate className="rounded-3xl bg-surface border border-border px-5 py-3.5 text-sm leading-7 text-foreground whitespace-pre-wrap">
+                {/* Market and Weather add instructions for the AI after the data; the farmer didn't write them. */}
+                {msg.text?.split(/\n\nInstructions:\n1\. /)[0]}
               </div>
               <div className="mt-1.5 flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                 <button onClick={() => setEditing(true)}
@@ -428,6 +429,7 @@ function Message({ msg, onEdit, onRetry }) {
 
       {/* Content */}
       <div className="pl-10">
+        <div data-no-translate>
         {msg.isLoading ? (
           msg.text ? (
             <>
@@ -445,6 +447,7 @@ function Message({ msg, onEdit, onRetry }) {
         ) : (
           <Markdown text={msg.text} />
         )}
+        </div>
 
         {/* Action buttons — like Claude */}
         {!msg.isLoading && msg.role === "assistant" && (

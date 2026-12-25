@@ -39,7 +39,7 @@ cp .env.example .env    # Windows cmd: copy .env.example .env
 |---|---|---|
 | `GEMINI_API_KEY` | Leaf Pathology Vision (`/api/disease/predict`) & Cloud Gemini LLM | Returns unconfigured error on disease predict; AI Mitra uses local ChromaDB. |
 | `EMAIL_HOST_USER` / `PASSWORD` | Password reset OTP delivery via Gmail SMTP | OTPs are printed to server terminal output. |
-| `DATAGOV_API_KEY` | Real-time APMC Mandi commodity price synchronization | Serves 3,937 pre-seeded commodity prices from SQLite. |
+| `DATAGOV_API_KEY` | Real-time APMC Mandi commodity price synchronization | Prices are not updated. |
 
 ## Endpoints
 
@@ -49,7 +49,7 @@ The root URL conf mounts everything under `/api/` (`krishimitra_ml/urls.py` →
 ### Data / app APIs (`krishi_core/views.py`)
 
 DRF router resources (each supports the standard list/detail verbs):
-`users`, `farms`, `crop-plans`, `recommendations`, `alerts`, `expenses`,
+`users`, `farms`, `crop-plans`, `recommendations`, `alerts`, `expenses`, `sales`,
 `notifications`, `chat/messages`, `market/prices`.
 
 Function endpoints:
@@ -60,6 +60,9 @@ Function endpoints:
 | `auth/check-exists`, `auth/change-password` | Account helpers |
 | `auth/forgot-password`, `auth/reset-password` | Password reset (OTP email via SMTP) |
 | `auth/otp/request`, `auth/otp/verify` | OTP login |
+| `auth/export`, `auth/delete-account` | Download all of a farmer's data; delete the account |
+| `crop-plans/<id>/tasks/<task>`, `…/adapt`, `…/harvest` | Task status, daily rules, harvest |
+| `daily-check`, `jobs/daily` | Daily checks for the signed-in farmer; for everyone (needs `JOB_TOKEN`) |
 | `soil-reports` | Soil report storage/retrieval |
 | `weather/cache`, `weather/cache/<key>` | Weather response cache |
 | `chat/sessions`, `chat`, `chat/<sid>`, `chat/sync-plan` | AI Mitra chat sessions, SSE stream, and plan synchronization |
@@ -76,7 +79,7 @@ Function endpoints:
 | `disease/predict` | `views_ml.PredictDiseaseView` | Plant leaf disease pathology scanner using Google Gemini Vision (gemini-flash-latest). |
 | `ai_recommendation` | `views_ml.DecisionEngineView` | Decision-engine orchestrator synthesizing ML predictions and RAG context. |
 | `health` | `views_ml.HealthView` | Backend health check. |
-| `weather` | `views_ml.WeatherView` | Open-Meteo 7-day live weather and alerts (no key needed). |
+| `weather` | `views_ml.WeatherView` | Open-Meteo 10-day live weather and alerts (no key needed). |
 | `recommend_fertilizer` | `views_predictions.FertilizerRecommendationView` | Advanced prediction endpoint; crop plans use verified schedules in `06_crop_fertilizer_plan.csv`. |
 | `predict_irrigation` | `views_predictions.IrrigationPredictionView` | Advanced prediction endpoint; crop plans use verified calendars in `02_crop_task_calendar.csv`. |
 
@@ -89,7 +92,7 @@ The ML predictors load scikit-learn artifacts with `joblib` from
 - **Artifact:** `backend/krishi_core/ml_models/artifacts/best_model.joblib`
 - **Size:** `35,561,866 bytes` (~35.56 MB)
 - **MD5:** `ffd5def7a346704d44790a3b6067cf19`
-- **Download:** [Download `best_model.joblib` from v1.0.0 Release](https://github.com/bjgithub29/KrishiMitra/releases/download/v1.0.0/best_model.joblib)
+- **Download:** [Download `best_model.joblib` from v1.0.0 Release](https://github.com/bhavyajain-dev/KrishiMitra/releases/download/v1.0.0/best_model.joblib)
 - **Architecture:** Complete scikit-learn Pipeline with `ColumnTransformer` (numeric passthrough on `N, P, K, temperature_C, humidity_pct, ph, rainfall_mm` + `OneHotEncoder` on `season, state`) feeding a `RandomForestClassifier` (25 crop classes).
 - **Environment:** Requires `scikit-learn==1.6.1`.
 - **Distribution:** Distributed as a GitHub Release asset. When absent, `soil_recommend` automatically falls back to `engine: "heuristic"`.
@@ -98,7 +101,7 @@ The ML predictors load scikit-learn artifacts with `joblib` from
 - **Artifact:** `backend/krishi_core/ml_models/artifacts/crop_yield_model.pkl`
 - **Size:** `1,475,337 bytes` (~1.41 MB)
 - **MD5:** `7c47105d8f39cfd87acc73f3ea9b3edc`
-- **Download:** [Download `crop_yield_model.pkl` from v1.0.0 Release](https://github.com/bjgithub29/KrishiMitra/releases/download/v1.0.0/crop_yield_model.pkl)
+- **Download:** [Download `crop_yield_model.pkl` from v1.0.0 Release](https://github.com/bhavyajain-dev/KrishiMitra/releases/download/v1.0.0/crop_yield_model.pkl)
 - **Metrics:** `R² = 0.9557`, `MAE = 12.5050`, `RMSE = 179.8106` (evaluated on temporal holdout dataset).
 - **Architecture:** `TransformedTargetRegressor(func=np.log1p, inverse_func=np.expm1)` wrapping `HistGradientBoostingRegressor(random_state=42)`.
 - **Training Pipeline:** Run `python scripts/train_yield.py --csv <path_to_crop_yield.csv>` to regenerate the artifact. Expects 10 columns: `Crop, Crop_Year, Season, State, Area, Production, Annual_Rainfall, Fertilizer, Pesticide, Yield`. (Note: `Production` is excluded during training to prevent target leakage).
@@ -127,5 +130,8 @@ python knowledge-base/scripts/init_website_chroma.py    # -> website_kb (5 items
 
 ## Notes & Database
 
-- **Database:** SQLite (`db.sqlite3`) pre-seeded with demo accounts, farms, crop plans, and 3,937 verified APMC mandi market commodity prices.
-- **Background Tasks:** `django-apscheduler` runs automated daily mandi price sync (02:00 AM) and farm risk radar computation (07:00 AM).
+- **Database:** PostgreSQL when `DATABASE_URL` is set, otherwise a local SQLite file.
+  `seed_market.py` fills it with made-up prices for development only.
+- **Daily jobs:** price sync and farm checks. With `ENABLE_SCHEDULER=1` APScheduler
+  runs them inside the server; on the free Render plan the server sleeps, so GitHub
+  Actions calls `jobs/daily` instead and prices sync when they are stale.

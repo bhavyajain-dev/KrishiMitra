@@ -50,6 +50,10 @@ services:
         sync: false
       - key: DATAGOV_API_KEY       # real mandi prices
         sync: false
+      # Lets .github/workflows/daily-checks.yml start the daily farm checks.
+      # Set the same value as the GitHub secret JOB_TOKEN; unset = switched off.
+      - key: JOB_TOKEN
+        sync: false
 
   # Frontend: React + Vite + TanStack Start, served as a free Static Site.
   # `npm run build` also renders an HTML shell for every app route

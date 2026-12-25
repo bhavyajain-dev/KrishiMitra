@@ -11,7 +11,6 @@ import {
   CloudSun,
   ShieldAlert,
   Wallet,
-  Bell,
   Settings,
   Menu,
   X,
@@ -25,6 +24,7 @@ import {
 } from "lucide-react";
 import { useTheme } from "../theme-provider";
 import { useAppData } from "@/lib/AppDataContext";
+import { NotificationBell } from "@/components/app/NotificationBell";
 
 export function ThemeToggle() {
   const { theme, setTheme } = useTheme();
@@ -49,7 +49,7 @@ const nav = [
   { label: "Weather & Advisory", to: "/weather", icon: CloudSun },
   { label: "Market Prices", to: "/market", icon: LineChart },
   { label: "Risk Alerts", to: "/alerts", icon: ShieldAlert, dynamicBadge: "alerts" },
-  { label: "Expenses", to: "/expenses", icon: Wallet },
+  { label: "Expenses & Sales", to: "/expenses", icon: Wallet },
 ];
 
 // Pages reached from inside the app (not in the sidebar) still need a title.
@@ -189,7 +189,7 @@ export function AppShell({ children }) {
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
 
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const { userProfile, activeFarm, openFarmAlerts: alerts = [], farms = [], isLoading, loadError, retryLoad } = useAppData();
+  const { userProfile, activeFarm, farms = [], isLoading, loadError, serverWaking, retryLoad } = useAppData();
   // Until the account's data has arrived (the free server can take up to a
   // minute to wake), pages would show their "no farm yet" state. Show a
   // loading or retry screen instead.
@@ -198,7 +198,6 @@ export function AppShell({ children }) {
   const current =
     [...nav, ...secondaryNav, ...extraTitles].find((n) => pathname === n.to || pathname.startsWith(n.to + "/"))
       ?.label ?? "Dashboard";
-  const unreadAlerts = alerts.filter((a) => a.severity !== "info").length;
 
   return (
     <div className="flex min-h-screen w-full bg-background">
@@ -263,18 +262,7 @@ export function AppShell({ children }) {
                 AI Mitra
               </Link>
               <ThemeToggle />
-              <Link
-                to="/alerts"
-                className="relative rounded-xl border border-border p-2 text-muted-foreground transition-colors hover:text-foreground hover:bg-accent"
-                aria-label="Alerts"
-              >
-                <Bell className="h-4 w-4" />
-                {unreadAlerts > 0 && (
-                  <span className="absolute -right-0.5 -top-0.5 grid h-4 w-4 place-items-center rounded-full bg-warning text-[9px] font-bold text-warning-foreground">
-                    {unreadAlerts}
-                  </span>
-                )}
-              </Link>
+              <NotificationBell />
               <Link
                 to="/profile"
                 className="flex items-center gap-2 rounded-xl border border-border py-1 pl-1 pr-1 transition-colors hover:border-primary/30 sm:pr-3"
@@ -289,7 +277,7 @@ export function AppShell({ children }) {
         </header>
 
         <main className="min-w-0 flex-1 px-4 py-6 lg:px-7">
-          {waitingForData ? <DataLoading /> : dataFailed ? <DataFailed onRetry={retryLoad} /> : children}
+          {waitingForData ? <DataLoading waking={serverWaking} /> : dataFailed ? <DataFailed offline={loadError === "offline"} onRetry={retryLoad} /> : children}
         </main>
       </div>
 
@@ -313,7 +301,7 @@ export function PageHeader({ title, subtitle, action, className = "" }) {
 }
 
 
-function DataLoading() {
+function DataLoading({ waking }) {
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     const t = setTimeout(() => setSlow(true), 5000);
@@ -324,7 +312,9 @@ function DataLoading() {
       <div className="flex max-w-xs flex-col items-center gap-3 text-center text-sm text-muted-foreground">
         <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
         <span>Loading your farms…</span>
-        {slow && (
+        {waking ? (
+          <span className="text-xs">The server is still waking up. This can take a few minutes. Keep this page open; your farm will appear by itself.</span>
+        ) : slow && (
           <span className="text-xs">The server is waking up. This can take up to a minute on the first visit.</span>
         )}
       </div>
@@ -332,12 +322,16 @@ function DataLoading() {
   );
 }
 
-function DataFailed({ onRetry }) {
+function DataFailed({ offline, onRetry }) {
   return (
     <div className="grid min-h-[50vh] place-items-center">
       <div className="flex max-w-xs flex-col items-center gap-3 text-center text-sm">
         <p className="font-semibold">Couldn't load your farm data</p>
-        <p className="text-xs text-muted-foreground">The server didn't respond. Check your internet connection and try again.</p>
+        <p className="text-xs text-muted-foreground">
+          {offline
+            ? "You are offline. Check your internet connection and try again."
+            : "The server is not answering right now. Your data is safe. Please try again in a few minutes."}
+        </p>
         <button
           type="button"
           onClick={onRetry}
