@@ -29,10 +29,17 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/constraints.txt
       - run: pip install -r requirements.txt
       - name: Get the trained models (same script as the live server)
         run: python scripts/download_models.py
+      - name: Build the knowledge base (same scripts as the live server)
+        run: |
+          python knowledge-base/scripts/init_disease_chroma.py
+          python knowledge-base/scripts/init_timeline_chroma.py
+          python knowledge-base/scripts/init_website_chroma.py
       - name: Models and migrations agree
         run: python manage.py makemigrations --check --dry-run
       - run: python manage.py test krishi_core
