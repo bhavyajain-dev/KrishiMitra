@@ -175,3 +175,7 @@ deploy/gemini-proxy/      optional Gemini relay
 - Free limits apply to Gemini and email (Brevo).
 - Alerts arrive in the app and by email; there are no SMS or push messages.
 - Advice is a help for decisions, not a replacement for the local KVK.
+
+## License
+
+[MIT](LICENSE)
