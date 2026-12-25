@@ -1,3 +1,4 @@
+import { inLanguage } from "@/lib/i18n";
 import { API_URL } from "@/lib/api";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Sparkles, MapPin, Ruler, Droplets, Satellite, Plus, AlertCircle, Crosshair, Sprout, Loader2, CheckCircle2 } from "lucide-react";
@@ -360,7 +361,7 @@ function FarmsPage() {
   };
 
   const handleDelete = async (f) => {
-    if (!window.confirm(`Delete "${f.name}"? This cannot be undone.`)) return;
+    if (!window.confirm(inLanguage(`Delete "${f.name}"? This cannot be undone.`))) return;
     try {
       const res = await fetch(`${API_URL}/farms/${f._id || f.id}`, {
         method: "DELETE",
@@ -567,7 +568,7 @@ function FarmsPage() {
               Plots, total area and irrigation across all your farms
             </p>
           </div>
-          <div className="flex gap-6 text-center">
+          <div className="flex w-full justify-around gap-6 text-center sm:w-auto">
             {[
               [String(farms.length), "Farms"],
               [`${totalArea.toFixed(1)} ac`, "Total area"],

@@ -1,3 +1,4 @@
+import { inLanguage } from "@/lib/i18n";
 import { currentSeason, inSeason } from "@/lib/season";
 import { API_URL } from "@/lib/api";
 import { createFileRoute } from "@tanstack/react-router";
@@ -205,7 +206,7 @@ function ExpensesPage() {
   const remove = async (x) => {
     const kind = tab;
     const name = kind === "expenses" ? x.label : x.cropName;
-    if (!window.confirm(`Delete "${name}" (₹${formatRs(x.amountRs)})?`)) return;
+    if (!window.confirm(inLanguage(`Delete "${name}" (₹${formatRs(x.amountRs)})?`))) return;
     setDeletingId(x.id);
     try {
       const res = await fetch(`${API_URL}/${kind}/${x.id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });

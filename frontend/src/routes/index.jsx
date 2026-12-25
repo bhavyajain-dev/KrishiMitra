@@ -1,5 +1,6 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { LanguagePicker } from "@/components/app/LanguagePicker";
 import { BrandMark, ThemeToggle } from "@/components/app/AppShell";
 import {
   Sprout, ChevronRight, CloudRain, Camera, Leaf, TrendingUp, FlaskConical,
@@ -47,10 +48,12 @@ function Landing() {
     <div className="min-h-screen bg-background text-foreground font-sans selection:bg-primary/30">
       
       {/* Navbar */}
-      <header style={{ backgroundColor: "color-mix(in oklab, var(--color-background) 90%, transparent)" }} className="fixed top-4 sm:top-6 left-1/2 -translate-x-1/2 z-50 w-[95%] sm:w-[90%] max-w-5xl rounded-full glass backdrop-blur-xl border border-foreground/10 px-3.5 sm:px-6 py-2 sm:py-3 flex items-center justify-between shadow-2xl">
+      <header style={{ backgroundColor: "color-mix(in oklab, var(--color-background) 90%, transparent)" }} className="fixed top-4 sm:top-6 left-1/2 -translate-x-1/2 z-50 w-[95%] sm:w-[90%] max-w-5xl rounded-full glass backdrop-blur-xl border border-foreground/10 px-2.5 sm:px-6 py-2 sm:py-3 flex items-center justify-between shadow-2xl">
         <BrandMark />
         <div className="flex items-center gap-1.5 xs:gap-2.5 sm:gap-4 shrink-0">
-          <ThemeToggle />
+          {!signedIn && <LanguagePicker />}
+          {/* No room for it on a phone; it is on the sign-in page and in the app. */}
+          <div className={signedIn ? "" : "hidden sm:block"}><ThemeToggle /></div>
           {signedIn ? (
             <Link
               to="/dashboard"
@@ -64,7 +67,7 @@ function Landing() {
               <Link
                 to="/auth"
                 search={{ mode: "login" }}
-                className="text-xs sm:text-sm font-medium text-foreground hover:text-primary transition-colors whitespace-nowrap px-1.5 py-1"
+                className="text-xs sm:text-sm font-medium text-foreground hover:text-primary transition-colors whitespace-nowrap px-1 sm:px-1.5 py-1"
               >
                 Log in
               </Link>

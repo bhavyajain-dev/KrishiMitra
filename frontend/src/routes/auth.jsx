@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { GoogleOAuthProvider, useGoogleOAuth, useGoogleLogin } from "@react-oauth/google";
 
+import { LanguagePicker } from "@/components/app/LanguagePicker";
 import { BrandMark, ThemeToggle } from "@/components/app/AppShell";
 import { useAppData } from "@/lib/AppDataContext";
 import { useTheme } from "@/components/theme-provider";
@@ -880,6 +881,7 @@ function AuthPage() {
           <BrandMark />
         </Link>
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <LanguagePicker />
           <ThemeToggle />
         </div>
       </header>

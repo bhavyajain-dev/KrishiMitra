@@ -1,6 +1,6 @@
 import { API_URL } from "@/lib/api";
 import { fetchWhenAwake } from "@/lib/serverWake";
-import { setLanguage } from "@/lib/i18n";
+import { applyAccountLanguage } from "@/lib/i18n";
 import { createContext, useContext, useState, useEffect, useCallback } from "react";
 import { useRouter } from "@tanstack/react-router";
 
@@ -142,8 +142,14 @@ export function AppDataProvider({ children }) {
           hasPassword: meData.user.hasPassword !== false,
           emailAlerts: meData.user.settings?.emailAlerts === true,
         });
-        // The language saved on the account wins on every device.
-        if (meData.user.language) setLanguage(meData.user.language);
+        const picked = applyAccountLanguage(meData.user.language);
+        if (picked) {
+          fetch(`${API_URL}/auth/profile`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ language: picked }),
+          }).catch(() => {}); // this device keeps the language anyway
+        }
         if (meData.user.location && typeof meData.user.location === "string") {
           setUserLocation(prev => ({
             ...(typeof prev === "object" ? prev : {}),

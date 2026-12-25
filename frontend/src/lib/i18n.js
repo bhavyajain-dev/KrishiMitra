@@ -28,6 +28,8 @@ const LOADERS = {
   mr: () => import("../locales/mr.json"),
 };
 const STORAGE_KEY = "krishimitra-language";
+// Set when the language was picked while signed out: the account then follows it.
+const PICKED_KEY = "krishimitra-language-picked";
 const NUMBER = /\d(?:[\d,.]*\d)?/g;
 const ATTRIBUTES = ["placeholder", "title", "aria-label"];
 const SKIP = "script,style,textarea,code,pre,[data-no-translate]";
@@ -86,7 +88,14 @@ export function makeTranslator(dict) {
   const translate = (raw) => {
     const text = raw.trim().replace(/\s+/g, " ");
     if (!text || !/[A-Za-z]/.test(text)) return raw;
-    let out = piece(text);
+    let out = null;
+    // A paragraph put together from known sentences. Tried first: a pattern for
+    // the first sentence would otherwise swallow the rest as one "value".
+    if (!exact.has(text) && text.includes(". ")) {
+      const done = text.split(/(?<=\.) /).map(piece);
+      if (!done.includes(null)) out = done.join(" ");
+    }
+    out ??= piece(text);
     // "Rabi 2026–27 · Nashik · ₹300": translate the parts that are known.
     for (const sep of [" · ", " – ", " - "]) {
       if (out === null && text.includes(sep)) {
@@ -94,6 +103,11 @@ export function makeTranslator(dict) {
         const done = parts.map((p) => piece(p) ?? p);
         if (done.some((p, i) => p !== parts[i])) out = done.join(sep);
       }
+    }
+    // "Borewell, Drip System": a list, only when every item is known.
+    if (out === null && text.includes(", ")) {
+      const done = text.split(", ").map(piece);
+      if (!done.includes(null)) out = done.join(", ");
     }
     if (out === null) return raw;
     return raw.slice(0, raw.length - raw.trimStart().length) + out + raw.slice(raw.trimEnd().length);
@@ -224,6 +238,30 @@ export async function setLanguage(code) {
   observer?.takeRecords();
   if (!translate) { texts.clear(); attrs.clear(); }
 }
+
+/** Pick a language before signing in (landing and sign-in pages). */
+export function pickLanguage(code) {
+  try { localStorage.setItem(PICKED_KEY, code); } catch { /* private window */ }
+  return setLanguage(code);
+}
+
+/**
+ * After sign-in: the language saved on the account wins on every device, unless
+ * one was just picked on this device. Returns that one, to save on the account.
+ */
+export function applyAccountLanguage(saved) {
+  let picked = null;
+  try {
+    picked = localStorage.getItem(PICKED_KEY);
+    localStorage.removeItem(PICKED_KEY);
+  } catch { /* private window */ }
+  if (picked && picked !== saved) return picked;
+  if (saved) setLanguage(saved);
+  return null;
+}
+
+/** One text in the chosen language, for places outside the page such as confirm(). */
+export const inLanguage = (text) => (translate ? translate(text) : text);
 
 /** Use the language chosen earlier on this device. Call once, after hydration. */
 export function startLanguage() {

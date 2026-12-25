@@ -28,6 +28,10 @@ describe("translator", () => {
   it("translates the known parts of a joined line", () => {
     expect(t("Wheat · Nashik · 5 Dec 2026")).toBe("गेहूँ · Nashik · 5 दिस॰ 2026");
   });
+  it("translates a paragraph sentence by sentence", () => {
+    const tr = makeTranslator({ "{} likes pH {}.": "{} को pH {} पसंद है।", "Needs water.": "पानी चाहिए।", "Wheat": "गेहूँ" });
+    expect(tr("Wheat likes pH 6.5. Needs water.")).toBe("गेहूँ को pH 6.5 पसंद है। पानी चाहिए।");
+  });
   it("leaves names and unknown text alone", () => {
     expect(t("Shanti Farm")).toBe("Shanti Farm");
     expect(t("₹2,500")).toBe("₹2,500");

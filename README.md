@@ -170,8 +170,8 @@ deploy/gemini-proxy/      optional Gemini relay
 - The free server sleeps, and while it wakes Render may refuse requests for a
   few minutes. The app waits and retries. A paid plan removes this.
 - The Hindi, Gujarati and Marathi texts have not been checked by native
-  speakers. Advice generated on the server (recommendation reasons, stage tips)
-  is partly in English only.
+  speakers. The stage tips on the Crop Plan page come from the knowledge base
+  and are in English only, like crop names in the mandi price lists.
 - Free limits apply to Gemini and email (Brevo).
 - Alerts arrive in the app and by email; there are no SMS or push messages.
 - Advice is a help for decisions, not a replacement for the local KVK.

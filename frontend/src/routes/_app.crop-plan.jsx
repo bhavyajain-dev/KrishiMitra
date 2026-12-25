@@ -1,3 +1,4 @@
+import { inLanguage } from "@/lib/i18n";
 import { API_URL } from "@/lib/api";
 import { currentSeason } from "@/lib/season";
 import { createFileRoute } from "@tanstack/react-router";
@@ -419,7 +420,7 @@ function CropPlanPage() {
   const handleDropPlan = async () => {
     if (!activePlan?._id || !token) return;
     const confirmed = window.confirm(
-      `Drop the current ${activePlan.cropName} plan and all its daily tasks? This can't be undone. You can then generate a plan for a new crop.`
+      inLanguage(`Drop the current ${activePlan.cropName} plan and all its daily tasks? This can't be undone. You can then generate a plan for a new crop.`)
     );
     if (!confirmed) return;
     setIsDropping(true);

@@ -210,7 +210,7 @@ function Dashboard() {
       : { title: "Good spraying window ahead", body: `Rain chance is only ${rainChance}%. This is a good window for micronutrient or pesticide spraying operations.`, tone: "text-primary" },
     humidity > 80
       ? { title: "High humidity risk", body: `Humidity at ${humidity}% — ideal conditions for fungal disease. Inspect leaves and consider preventive fungicide application.`, tone: "text-warning" }
-      : { title: "Irrigation efficiency tip", body: `${activeFarm ? `${activeFarm.name}: i` : "I"}rrigate in the early morning, when less water is lost to evaporation than in the heat of the day.`, tone: "text-cyan" },
+      : { title: "Irrigation efficiency tip", body: "Irrigate in the early morning, when less water is lost to evaporation than in the heat of the day.", tone: "text-cyan" },
     { title: "Market timing signal", body: "Check the Market Prices page for today's Mandi rates and compare with your expected harvest value to plan selling strategy.", tone: "text-primary" },
   ];
 

@@ -774,9 +774,8 @@ Instructions:
               <div className="flex items-start gap-3 rounded-2xl border border-warning/40 bg-warning/10 p-4 text-xs text-warning shadow-xs">
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                 <div className="min-w-0 flex-1 leading-relaxed">
-                  <span className="font-semibold">Regional Weather Notice:</span> Showing weather from the{" "}
-                  <strong>{active.cityName}</strong> regional center for <em>"{active.originalQuery || active.cityName}"</em>.
-                  Exact coordinates were not found on this farm plot; regional weather is provided for guidance.
+                  <span className="font-semibold">Regional Weather Notice:</span>{" "}
+                  <span>{`"${active.originalQuery || active.cityName}" was not found on the map exactly, so this is the weather for ${active.cityName}.`}</span>
                 </div>
               </div>
             )}
