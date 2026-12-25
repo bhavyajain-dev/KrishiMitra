@@ -1,0 +1,43 @@
+# Once a day, asks the server to check every farm: weather risks, task changes
+# and work due become notifications (and emails for farmers who turned them on).
+# The free server sleeps, so it cannot do this on its own clock.
+#
+# To switch it on, set the same long random value in two places:
+#   Render  -> krishimitra-backend -> Environment -> JOB_TOKEN
+#   GitHub  -> Settings -> Secrets and variables -> Actions -> JOB_TOKEN
+# Without the secret this workflow does nothing.
+name: Daily farm checks
+
+on:
+  schedule:
+    - cron: "30 0 * * *" # 6:00 in India
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      JOB_TOKEN: ${{ secrets.JOB_TOKEN }}
+      API_URL: https://krishimitra-backend-2q5m.onrender.com/api
+    steps:
+      - name: Ask the server to check all farms
+        run: |
+          if [ -z "$JOB_TOKEN" ]; then
+            echo "::notice::JOB_TOKEN is not set, so there is nothing to do."
+            exit 0
+          fi
+          # A sleeping server refuses requests for a few minutes: try slowly.
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -m 90 -X POST -H "X-Job-Token: $JOB_TOKEN" "$API_URL/jobs/daily" || true)
+            echo "try $attempt: HTTP $code"
+            case "$code" in
+              2*|409) exit 0 ;;
+              401|403|404) echo "::error::The server refused the token. Is JOB_TOKEN the same on Render and GitHub?"; exit 1 ;;
+            esac
+            sleep 60
+          done
+          echo "::error::The server did not answer."
+          exit 1

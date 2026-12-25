@@ -1,7 +1,7 @@
 import { API_URL } from "@/lib/api";
 import { currentSeason } from "@/lib/season";
 import { createFileRoute } from "@tanstack/react-router";
-import { CalendarRange, CheckCircle2, Flag, Sparkles, Sprout, Droplets, FlaskConical, AlertTriangle, Eye } from "lucide-react";
+import { CalendarRange, CheckCircle2, Flag, Wheat, Sparkles, Sprout, Droplets, FlaskConical, AlertTriangle, Eye } from "lucide-react";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { prettyCropName } from "@/lib/cropNames";
 import { useAppData } from "@/lib/AppDataContext";
@@ -16,6 +16,10 @@ import { PlanSummaryCard } from "@/components/crop-plan/PlanSummaryCard";
 import { VerticalTimeline } from "@/components/crop-plan/VerticalTimeline";
 import { AiFarmAdvisor } from "@/components/crop-plan/AiFarmAdvisor";
 import { setAiHandoff } from "@/lib/aiHandoff";
+import { TaskList } from "@/components/crop-plan/TaskList";
+import { HarvestDialog } from "@/components/crop-plan/HarvestDialog";
+import { PastCrops } from "@/components/crop-plan/PastCrops";
+import { ACTIVE_PLANS, FINISHED_PLANS } from "@/lib/planTasks";
 
 
 
@@ -62,7 +66,7 @@ export const Route = createFileRoute("/_app/crop-plan")({
       { title: "Crop Plan — KrishiMitra" },
       {
         name: "description",
-        content: "Your soybean crop roadmap: growth stages, timeline, key tasks and milestones.",
+        content: "Your crop's roadmap: growth stages, timeline, key tasks and milestones.",
       },
     ],
   }),
@@ -163,7 +167,10 @@ function getStageActivities(stageName, majorTasks) {
 function CropPlanPage() {
   const search = Route.useSearch();
   const { activeFarmId, activeFarm, token, fetchScoped } = useAppData();
-  const [cropPlans, setCropPlans] = useState([]);
+  const [cropPlans, setCropPlans] = useState([]); // growing now
+  const [pastPlans, setPastPlans] = useState([]); // harvested
+  const [linked, setLinked] = useState({ expenses: [], sales: [] });
+  const [isHarvestOpen, setIsHarvestOpen] = useState(false);
   const [planTasks, setPlanTasks] = useState([]);
   const navigate = useNavigate();
   const [stageTips, setStageTips] = useState(null);
@@ -319,7 +326,6 @@ function CropPlanPage() {
       
       setPreviewPlan(null);
       fetchCropPlans();
-      subscribeAiSyncRefresh("cropPlan");
     } catch (err) {
       console.error("[CropPlan] Save failed:", err);
       toast.error(err.message || "Failed to save plan. Please try again.");
@@ -333,8 +339,16 @@ function CropPlanPage() {
     if (!activeFarmId || !token) return;
     try {
       const data = await fetchScoped("/crop-plans");
-      const plans = Array.isArray(data) ? data : [];
+      // Replaced ("abandoned") plans used to stay in this list, and the oldest
+      // of them could even be shown as the farm's plan.
+      const plans = ACTIVE_PLANS(data);
       setCropPlans(plans);
+      const finished = FINISHED_PLANS(data);
+      setPastPlans(finished);
+      if (finished.length) {
+        const [expenses, sales] = await Promise.all([fetchScoped("/expenses"), fetchScoped("/sales")]);
+        setLinked({ expenses: Array.isArray(expenses) ? expenses : [], sales: Array.isArray(sales) ? sales : [] });
+      }
       
       // If we don't have a selection, or our selection no longer exists (e.g. dropped), pick the first
       setSelectedPlanId(currentId => {
@@ -351,6 +365,32 @@ function CropPlanPage() {
   useEffect(() => {
     fetchCropPlans();
   }, [fetchCropPlans]);
+
+  // One plan came back from the server changed (task ticked, dates adjusted).
+  const replacePlan = useCallback((plan) => {
+    if (!plan) return;
+    setCropPlans((prev) => prev.map((p) => (String(p.id) === String(plan.id) ? plan : p)));
+  }, []);
+
+  // Adjust the plan's tasks to today's forecast when it is opened (rain,
+  // delays, pest weather). Also creates tasks for plans saved without any.
+  const activePlanId = activePlan?.id;
+  useEffect(() => {
+    if (!activePlanId || !token) return;
+    let cancelled = false;
+    fetch(`${API_URL}/crop-plans/${activePlanId}/adapt`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (cancelled || !d) return;
+        replacePlan(d.plan);
+        d.changes?.slice(0, 3).forEach((c) => toast.info(c.message));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [activePlanId, token, replacePlan]);
 
   const handleStartMidway = async () => {
     if (!activePlan?._id || !token) return;
@@ -689,6 +729,14 @@ Please analyze this stage of growth and provide actionable advice on:
 
             {activePlan && (
               <button
+                onClick={() => setIsHarvestOpen(true)}
+                className="flex items-center gap-1.5 rounded-xl border border-primary/40 bg-primary/10 px-2.5 sm:px-4 py-2 text-xs font-semibold text-primary transition-colors hover:bg-primary/20 cursor-pointer"
+              >
+                <Wheat className="h-3.5 w-3.5" /> Record harvest
+              </button>
+            )}
+            {activePlan && (
+              <button
                 onClick={handleDropPlan}
                 disabled={isDropping}
                 className="flex items-center gap-1.5 rounded-xl border border-destructive/30 bg-destructive/5 px-2.5 sm:px-4 py-2 text-xs font-semibold text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-60 cursor-pointer"
@@ -906,8 +954,8 @@ Please analyze this stage of growth and provide actionable advice on:
                       if (planObj.expectedHarvestDate) {
                          planObj.expectedHarvestDate = shiftDate(planObj.expectedHarvestDate);
                       }
-                      // Note: We don't have tasks directly in the plan object in preview, but if we did we'd shift them here
                     };
+                    updatedPlan.tasks?.forEach((t) => { t.date = shiftDate(t.date); });
 
                     if (updatedPlan.sowing_date !== undefined) {
                       updatedPlan.sowing_date = newSowingDateStr;
@@ -997,6 +1045,16 @@ Please analyze this stage of growth and provide actionable advice on:
                 stageProgress={stageProgress} 
                 harvestDate={harvestDate} 
               />
+              <div className="mt-6">
+                <TaskList plan={activePlan} onPlan={replacePlan} />
+                <button
+                  type="button"
+                  onClick={() => setIsMidwayModalOpen(true)}
+                  className="mt-2 px-1 text-[11px] font-medium text-muted-foreground hover:text-primary hover:underline cursor-pointer"
+                >
+                  Crop further along than this? Restart the tasks from its real stage
+                </button>
+              </div>
               <div className="glass mt-6 rounded-2xl p-6 shadow-sm">
                 <h2 className="mb-6 font-display text-lg font-bold text-foreground">
                   Growth Stage Roadmap
@@ -1030,6 +1088,11 @@ Please analyze this stage of growth and provide actionable advice on:
             </div>
           </div>
         </div>
+      )}
+
+      <PastCrops plans={pastPlans} expenses={linked.expenses} sales={linked.sales} />
+      {activePlan && isHarvestOpen && (
+        <HarvestDialog key={activePlan.id} plan={activePlan} open onOpenChange={setIsHarvestOpen} onDone={fetchCropPlans} />
       )}
     </div>
   );

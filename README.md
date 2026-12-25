@@ -1,195 +1,177 @@
-# KrishiMitra — AI-Powered Smart Agriculture Platform
+# KrishiMitra — smart farming assistant for Indian farmers
 
-**KrishiMitra** is a full-stack digital agriculture platform for Indian farmers.
-It provides localized market-price trends, weather monitoring, adaptive crop
-planning, AI-driven recommendations, and image-based crop-disease detection. The
-stack is a React (Vite / TanStack Start) frontend talking to a single Python
-**Django + Django REST Framework** backend backed by SQLite.
+KrishiMitra helps a farmer choose a crop, plan the season day by day, react to
+the weather, find leaf diseases, follow mandi prices and see the profit at the
+end. It works on phones and computers, in English, Hindi, Gujarati and Marathi.
 
----
+**Live:** https://krishimitra-frontend-pvmz.onrender.com
+(hosted on a free plan: after a quiet period the server sleeps, and the first
+visit can take from half a minute to a few minutes)
 
-## 🏗️ Architecture Overview
+## What it does
+
+| Area | What the farmer gets |
+|---|---|
+| **Crop recommendations** | 25 crops ranked for the farm's soil test, state, climate and season, with expected yield and income |
+| **Crop plan** | Stage timeline and daily tasks for the crop, with fertilizer doses; tasks adapt to weather and delays |
+| **Harvest and sales** | Record harvest and sales; spent, earned and profit per season and per crop; CSV download |
+| **Weather and alerts** | 10-day forecast, spraying and irrigation advice, daily risk alerts, notifications, optional email |
+| **AI Mitra** | Farming chat with a checked knowledge base, and leaf photos analysed for disease |
+| **Market prices** | Daily mandi prices and trends from data.gov.in |
+| **Account** | Email or Google sign-in, download all data, delete the account |
+
+## How it is built
 
 ```text
-        [ Frontend UI — React / Vite / TanStack Start ]      :3000
-                          │  HTTP (JSON, JWT)
-                          ▼
-        [ Django + DRF API — krishimitra_ml ]                :5001
-                          │
-        ┌─────────────────┼──────────────────────────┐
-        ▼                 ▼                           ▼
-  [ SQLite ]      [ ML / RAG / AI services ]    [ External APIs ]
-  users, farms,   crop-yield / fertilizer /     Open-Meteo (weather),
-  expenses,       irrigation predictors,        data.gov.in (mandi prices),
-  crop plans,     ChromaDB RAG retriever,       Google Gemini (disease/AI),
-  scheduler jobs  Gemini LLM summaries
+  React 19 (Vite, TanStack Start) ── static site on Render
+          │  HTTPS, JSON, JWT
+          ▼
+  Django 5 + Django REST Framework ── one web service on Render
+          │
+          ├── PostgreSQL (Neon) in production, SQLite on a developer's machine
+          ├── ML models: crop recommendation, crop yield (scikit-learn)
+          ├── ChromaDB knowledge base (diseases, crop timelines)
+          └── Open-Meteo (weather) · data.gov.in (prices) · Google Gemini (AI) · Brevo (email)
 ```
 
-Everything runs in **one** Django process on port **5001**. There is no separate
-Node server and no separate ML microservice — the ML, RAG, and AI endpoints are
-plain DRF views inside the `krishi_core` app. (The Django project package is named
-`krishimitra_ml` for historical reasons only.)
+There is one backend process. The Django project package is called
+`krishimitra_ml` for historical reasons; the app itself is `krishi_core`.
 
-### Adaptive Rule Engine
+### Rules that adapt the daily tasks
 
-The daily task generator adjusts crop schedules to real-world constraints:
+Tasks come from a calendar of 25 crops
+(`backend/krishi_core/data/02_crop_task_calendar.csv`). Once a day, and whenever
+a task is updated, `backend/krishi_core/services/task_engine.py` applies:
 
-1. **Weather interruptions:** an `Irrigation` task with forecast rain > 15 mm is
-   marked `Skipped`.
-2. **Day-offset drift:** an `Irrigation`/`Fertilizer` task completed late (or left
-   pending > 3 days) shifts all downstream tasks by the overdue gap, tracked via
-   `driftDays`.
-3. **Pest escalations:** in the `Flowering/Reproductive` stage with humidity > 80%
-   and rain, `Pest Scouting` is escalated to `Critical`.
+1. **Rain:** an irrigation task due within 2 days is skipped when more than
+   15 mm of rain is forecast for that day. The farmer can put it back.
+2. **Delay:** when an irrigation or fertilizer task is finished late, or is more
+   than 3 days overdue, later tasks of the same kind move by the same gap (at
+   most 14 days in total). Other tasks keep their dates.
+3. **Pests:** during flowering, humidity above 80% together with rain makes pest
+   and disease scouting critical.
 
-When a rule adjusts a task, the RAG layer generates a farmer-friendly explanation
-that is cached on the task record (this requires the ChromaDB knowledge base to be
-initialized — see below).
+Without a forecast, the weather rules are left out rather than guessed.
 
----
+### The models, honestly
 
-## 🚀 Setup & Run (Windows)
+| Part | Method | Measured quality |
+|---|---|---|
+| Crop recommendation | Random Forest, 25 crops, 13 states | Sensible for complete soil tests; weaker when N, P, K or pH are missing |
+| Crop yield | Gradient boosting, trained on 1997–2015 and tested on 2016–2020 | R² 0.96 over all crops, uneven per crop; no training data for tomato and fennel |
+| Fertilizer and irrigation | Rules from ICAR tables, not a trained model | — |
+| Leaf disease | Google Gemini Vision, not our own model | Separates sick from healthy leaves well; the exact disease name is approximate |
 
-**Prerequisites:** Node.js 18+ and Python 3.10+ (verified on 3.12).
+The two model files are not in Git. `python scripts/download_models.py` gets them
+from [release v1.0.0](https://github.com/bhavyajain-dev/KrishiMitra/releases/tag/v1.0.0)
+and checks their MD5. They need `scikit-learn==1.6.1`.
 
-The repo ships two launcher scripts at the project root. On first run each one
-creates its environment and installs dependencies; later runs just start the
-server.
+## Run it on your computer
 
-1. **Backend** (Django API on `http://localhost:5001`):
+You need Python 3.12 and Node.js 22.
 
-   ```bat
-   start-backend.bat
-   ```
-
-   First run: creates a virtual environment at a short path **outside** the
-   project — `C:\venvs\krishi` by default — then installs `requirements.txt`,
-   applies Django migrations, and starts the server. (The external location
-   avoids Windows `WinError 206: The filename or extension is too long`, which
-   occurs when the deep dependency trees from `chromadb`/`sentence-transformers`
-   are installed into a venv nested inside the project path.) The first install
-   pulls heavy ML/RAG packages and takes several minutes. To use a different
-   location, set `KRISHI_VENV` first, e.g. `set KRISHI_VENV=D:\venvs\krishi`.
-
-2. **Frontend** (Vite dev server on `http://localhost:3000`):
-
-   ```bat
-   start-frontend.bat
-   ```
-
-   First run: `npm install`, then `npm run dev`.
-
-3. Open `http://localhost:3000` in your browser.
-
-> If a health check with `curl http://localhost:5001/api/health` fails while the
-> server is clearly running, try `curl http://127.0.0.1:5001/api/health` — on
-> Windows `localhost` can resolve to IPv6 `::1` while the dev server listens on
-> IPv4 `0.0.0.0`.
-
-### Manual steps (any OS)
+**macOS / Linux**
 
 ```bash
-# Backend
-# Create the venv first:
-#   Windows:      py -3.12 -m venv C:\venvs\krishi   then   C:\venvs\krishi\Scripts\activate
-#                 (keep it OUTSIDE the project on a short path to avoid WinError 206
-#                  "The filename or extension is too long")
-#   macOS/Linux:  python3 -m venv venv               then   source venv/bin/activate
+# Terminal 1: backend on http://localhost:5001
 cd backend
+python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
+cp .env.example .env                  # then fill in the keys you have
+python scripts/download_models.py
 python manage.py migrate
+python knowledge-base/scripts/init_disease_chroma.py
+python knowledge-base/scripts/init_timeline_chroma.py
+python knowledge-base/scripts/init_website_chroma.py
 python manage.py runserver 0.0.0.0:5001
+```
 
-# Frontend (separate terminal)
+```bash
+# Terminal 2: frontend on http://localhost:3000
 cd frontend
 npm install
 npm run dev
 ```
 
-### ⚙️ Environment Configuration
+**Windows:** run `start-backend.bat` and `start-frontend.bat`. The first keeps
+its virtual environment in `C:\venvs\krishi`, because long paths break some
+packages (WinError 206); set `KRISHI_VENV` to use another folder.
 
-KrishiMitra can boot and serve local features without a `backend/.env` file because safe development defaults are built into `settings.py`. However, **credential-dependent integrations remain unavailable until their respective API keys and credentials are configured.**
+### Keys
 
-To enable full external integrations, copy the public template to `backend/.env`:
+Everything is optional locally. Never commit `backend/.env`.
 
-```bash
-cd backend
-cp .env.example .env     # Windows cmd: copy .env.example .env
-```
-
-> **Security Note:** `backend/.env` is local, strictly Git-ignored, and must **never** be committed.
-
-#### Feature & Credential Dependency Matrix:
-
-| Feature / Service | Required Environment Variable | Behavior if Unset / Unconfigured |
+| Variable | Used for | Without it |
 |---|---|---|
-| **Core Platform & Local ML** | *None* (Built-in defaults) | ✅ Server boots on `:5001`; Crop Recommendation (`best_model.joblib`), Crop Yield (`crop_yield_model.pkl`), RAG, and Weather work immediately. |
-| **Plant Leaf Disease Vision Scanner** | `GEMINI_API_KEY` | ⚠️ Returns user-friendly error: *"Gemini API key is not configured in backend/.env"*. |
-| **AI Mitra Cloud LLM Fallback** | `GEMINI_API_KEY` | ℹ️ Automatically cascades to Tier-3 verified ChromaDB knowledge retrieval. |
-| **Password Reset OTP Email** | `EMAIL_HOST_USER` + `EMAIL_HOST_PASSWORD` | ℹ️ OTP codes are logged to the server console instead of sending real SMTP emails. |
-| **Live Mandi Price Sync** | `DATAGOV_API_KEY` | ℹ️ Live API sync skipped; platform serves 3,937 pre-seeded APMC market prices from SQLite. |
+| `GEMINI_API_KEY` | AI Mitra, leaf photos, plan text | Chat answers from the knowledge base only; leaf photos are unavailable |
+| `DATAGOV_API_KEY` | Mandi prices | Prices are not updated |
+| `BREVO_API_KEY`, `BREVO_SENDER_EMAIL` (or `EMAIL_HOST_*`) | Sign-up codes, password reset, alert emails | Codes are printed in the server's terminal |
+| `GOOGLE_CLIENT_ID` and the frontend's `VITE_GOOGLE_CLIENT_ID` | Sign in with Google | The button is hidden or refuses |
+| `DATABASE_URL` | PostgreSQL | SQLite file `backend/db.sqlite3` |
+| `JOB_TOKEN` | Daily checks started by GitHub Actions | Checks run when the farmer opens the app |
 
----
+`backend/seed_market.py` fills the local database with **made-up** prices for
+development. Never run it in production.
 
-## ✅ System Capabilities — Core vs. External Integrations
-
-- **Core Capabilities (Work immediately with local assets):** Auth/JWT, Farms/Expenses/Crop-Plans CRUD, Risk Radar, Weather (Open-Meteo), Crop Recommendation ML, Crop Yield ML, Fertilizer & Irrigation plans, and ChromaDB RAG retrieval.
-- **External Integrations (Require credentials in `backend/.env`):** Leaf pathology vision scanning (Google Gemini Vision API), live government market price synchronization (Data.gov.in API), and SMTP email delivery (Gmail SMTP).
-
-### ML Models & Artifacts
-
-The machine learning engine uses binary artifacts stored in `backend/krishi_core/ml_models/artifacts/`.
-These models are excluded from Git history and distributed via [**GitHub Release v1.0.0**](https://github.com/bjgithub29/KrishiMitra/releases/tag/v1.0.0):
-
-| Artifact | Size | MD5 Checksum | Download Link | Description |
-|---|---|---|---|---|
-| **`best_model.joblib`** | 35.56 MB | `ffd5def7a346704d44790a3b6067cf19` | [Download](https://github.com/bjgithub29/KrishiMitra/releases/download/v1.0.0/best_model.joblib) | 25-class Random Forest Crop Recommendation pipeline (`engine="model"`) |
-| **`crop_yield_model.pkl`** | 1.41 MB | `7c47105d8f39cfd87acc73f3ea9b3edc` | [Download](https://github.com/bjgithub29/KrishiMitra/releases/download/v1.0.0/crop_yield_model.pkl) | HistGradientBoosting Crop Yield Regressor (`R²=0.9557, MAE=12.5050`) |
-
-- **Automatic Fallback:** If `best_model.joblib` is absent, `/api/soil_recommend` seamlessly serves rule-based agronomic recommendations (`engine="heuristic"`).
-- **Training Yield Model:** Run `python scripts/train_yield.py --csv <path_to_crop_yield.csv>` inside `backend/` to regenerate `crop_yield_model.pkl`.
-- **Environment Requirement:** Must use `scikit-learn==1.6.1` to maintain pipeline binary compatibility.
-
-### Knowledge Base / RAG
-
-The RAG retriever uses a persistent ChromaDB store at `backend/knowledge-base/chroma_db`
-(override with `CHROMA_DB_PATH`). The collections are generated deterministically
-from the JSON sources in `backend/knowledge-base/data/` using:
+## Tests
 
 ```bash
-cd backend
-python knowledge-base/scripts/init_disease_chroma.py    # -> disease_treatments_kb (26 items)
-python knowledge-base/scripts/init_timeline_chroma.py   # -> timeline_kb (150 items)
-python knowledge-base/scripts/init_website_chroma.py    # -> website_kb (5 items)
+cd backend && python manage.py test krishi_core --parallel 4
 ```
 
----
+```bash
+cd frontend && npm test
+```
 
-## 📁 Folder Structure
+GitHub Actions runs both, checks migrations, builds the frontend and scans its
+packages on every pull request (`.github/workflows/ci.yml`).
+
+### Languages
+
+Pages are written in English; `frontend/src/lib/i18n.js` translates the text on
+screen from `frontend/src/locales/<language>.json`. After changing text, list
+what still needs a translation:
+
+```bash
+cd frontend && npm run strings hi     # or gu, mr
+```
+
+## Deployment
+
+`render.yaml` describes both Render services and their variables. A merge to
+`main` deploys them. The database is on Neon in the same region (Singapore).
+
+To run the daily checks for everyone, also for farmers who don't open the app,
+set the same long random `JOB_TOKEN` in Render and in the GitHub Actions
+secrets. `.github/workflows/daily-checks.yml` then calls the server at 6:00 IST.
+
+If Gemini refuses the server's location, `deploy/gemini-proxy` holds a small
+Cloudflare Worker that relays the calls.
+
+## Folders
 
 ```text
-KrishiMitra_Demo/
-├── frontend/                     React 19 (Vite / TanStack Router) single-page app
-├── backend/                      Django + DRF project (runs on :5001)
-│   ├── manage.py
-│   ├── krishimitra_ml/           Django project (settings, urls, wsgi)
-│   ├── krishi_core/              Main app: models, DRF views, serializers, services
-│   │   ├── services/             Weather, market sync, AI engine, ML predictors
-│   │   └── ml_models/artifacts/  ML pipelines (best_model.joblib, crop_yield_model.pkl)
-│   ├── knowledge-base/           ChromaDB vector store + init scripts + JSON data
-│   ├── scripts/                  Model training scripts (train_yield.py)
-│   ├── requirements.txt
-│   └── .env.example
-├── start-backend.bat             Auto-detects environment + starts Django (:5001)
-└── start-frontend.bat            Starts Vite dev server (:3000)
+backend/
+  krishi_core/            models, API views, tests
+    services/             weather, prices, AI, task engine, daily checks, email
+    data/                 crop calendar, profiles, fertilizer plans, climate normals
+    ml_models/            model code; artifacts/ holds the downloaded files
+  knowledge-base/         sources and scripts for the ChromaDB collections
+frontend/src/
+  routes/                 one file per page
+  components/             app shell, task list, dialogs
+  lib/                    data loading, language, money, season helpers
+  locales/                Hindi, Gujarati and Marathi text
+deploy/gemini-proxy/      optional Gemini relay
 ```
 
----
+## Known limits
 
-## 🚧 Known Limitations
-
-- **Academic/demo build:** no production hardening (rate limiting, HTTPS,
-  tightened `ALLOWED_HOSTS`/CORS). `DEBUG` defaults to on.
-- **Disease leaf scanner** requires `GEMINI_API_KEY` in `backend/.env`.
-- **AI Mitra** uses Google Gemini, and falls back to the verified ChromaDB
-  knowledge base automatically if Gemini is unavailable.
+- The free server sleeps, and while it wakes Render may refuse requests for a
+  few minutes. The app waits and retries. A paid plan removes this.
+- The Hindi, Gujarati and Marathi texts have not been checked by native
+  speakers. Advice generated on the server (recommendation reasons, stage tips)
+  is partly in English only.
+- Free limits apply to Gemini and email (Brevo).
+- Alerts arrive in the app and by email; there are no SMS or push messages.
+- Advice is a help for decisions, not a replacement for the local KVK.

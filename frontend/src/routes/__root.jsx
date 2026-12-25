@@ -1,3 +1,5 @@
+import { fetchWhenAwake } from "@/lib/serverWake";
+import { startLanguage } from "@/lib/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
   Outlet,
@@ -153,7 +155,11 @@ function RootComponent() {
   // The free Render backend sleeps when idle. Ping it as soon as the site
   // opens so it is awake by the time the visitor signs in or loads data.
   useEffect(() => {
-    fetch(`${API_URL}/health`).catch(() => {});
+    // Signed-in visitors wake it with their own requests (AppDataContext).
+    let signedIn = false;
+    try { signedIn = Boolean(localStorage.getItem("krishimitra_token")); } catch { /* private window */ }
+    if (!signedIn) fetchWhenAwake(`${API_URL}/health`).catch(() => {});
+    startLanguage();
   }, []);
   const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 

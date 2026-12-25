@@ -213,6 +213,9 @@ class SoilRecommendView(APIView):
         llm_summary = ""
         try:
             from krishi_core.services.ai_engine.llm_service import llm_service
+            from .views import REPLY_LANGUAGES
+            reply_in = REPLY_LANGUAGES.get(getattr(request.user, "language", None))
+            reply_rule = f" Write it in simple {reply_in}." if reply_in else ""
             prompt = f"""
 You are an agricultural expert. A farmer is asking for crop recommendations for their land.
 {soil_desc}{extra_soil}
@@ -221,7 +224,7 @@ The top crops recommended by our engine are:
 
 Mention only the soil values listed above; do not assume or invent any other soil readings.
 Write a short, engaging 2-paragraph summary directly to the farmer. Explain why the top pick ({results[0].get('displayName') or results[0]['cropName']}) is the best choice based on their soil and local climate, and briefly mention the alternatives.{" Also encourage them to add their Soil Health Card values for a more precise recommendation." if soil_basis != "soil_test" else ""}
-Keep it conversational, encouraging, and formatted in plain text (no markdown formatting needed).
+Keep it conversational, encouraging, and formatted in plain text (no markdown formatting needed).{reply_rule}
 """
             # Gemini took 7-13 s for even a one-word reply on busy days, so an
             # 8 s limit meant the summary was almost never written by the AI.

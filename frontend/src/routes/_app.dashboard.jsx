@@ -1,6 +1,8 @@
 import { API_URL } from "@/lib/api";
 import { fetchFarmWeatherSnapshot, farmHasCoords as hasCoords } from "@/lib/farmWeather";
-import { currentSeason } from "@/lib/season";
+import { currentSeason, inSeason } from "@/lib/season";
+import { sumRs } from "@/lib/money";
+import { TaskList } from "@/components/crop-plan/TaskList";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import {
   ArrowRight,
@@ -140,7 +142,7 @@ function Dashboard() {
     fetchScoped("/expenses")
       .then((list) => {
         if (cancelled || !Array.isArray(list)) return;
-        setSeasonSpend(list.reduce((sum, e) => sum + (Number(e.amountRs) || 0), 0));
+        setSeasonSpend(sumRs(inSeason(list)));
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -312,6 +314,8 @@ function Dashboard() {
           tone="foreground"
         />
       </section>
+
+      {cropPlan && <TaskList plan={cropPlan} onPlan={setCropPlan} compact />}
 
       <div className="grid gap-5 lg:grid-cols-3">
         {/* Quick links */}

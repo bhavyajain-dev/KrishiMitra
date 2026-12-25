@@ -68,7 +68,7 @@ const getApiUrl = () => API_URL;
 // 60 s: the free Render backend sleeps when idle and takes ~15-50 s to wake,
 // so a shorter timeout made the first sign-in/sign-up after a quiet period fail.
 const NETWORK_ERROR_MESSAGE =
-  "Couldn't reach the KrishiMitra server. Check your internet connection and try again in a moment.";
+  "Couldn't reach the KrishiMitra server. It may be waking up, which can take a few minutes. Please try again shortly.";
 
 // `retry`: on a network error (server restarting or waking up), wait 3 s and
 // try once more. Only for requests that are safe to repeat (login, Google).

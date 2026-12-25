@@ -1,5 +1,6 @@
 from django.db import models
 from django.contrib.auth.models import AbstractUser
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 class User(AbstractUser):
@@ -108,6 +109,9 @@ class CropPlan(models.Model):
     targetYieldKg = models.FloatField(default=0)
     seasonProgressPct = models.FloatField(default=0)
     driftDays = models.IntegerField(default=0)
+    # Filled in when the farmer records the harvest (status "completed").
+    harvestedOn = models.DateField(null=True, blank=True)
+    actualYieldKg = models.FloatField(null=True, blank=True)
     status = models.CharField(
         max_length=20,
         choices=[("active", "Active"), ("completed", "Completed"), ("abandoned", "Abandoned")],
@@ -188,7 +192,22 @@ class Expense(models.Model):
         ]
     )
     amountRs = models.FloatField()
-    date = models.DateTimeField(auto_now_add=True)
+    # When the money was spent (defaults to now; the farmer can pick a past day).
+    date = models.DateTimeField(default=timezone.now)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+class Sale(models.Model):
+    """Produce sold from a farm. amountRs = quantityKg / 100 x price per quintal."""
+    owner = models.ForeignKey(User, on_delete=models.CASCADE, related_name="sales")
+    farm = models.ForeignKey(Farm, on_delete=models.CASCADE, related_name="sales")
+    cropPlan = models.ForeignKey(CropPlan, on_delete=models.SET_NULL, null=True, blank=True, related_name="sales")
+    cropName = models.CharField(max_length=100)
+    quantityKg = models.FloatField()
+    pricePerQuintalRs = models.FloatField()
+    amountRs = models.FloatField()
+    buyer = models.CharField(max_length=255, blank=True, default="")
+    date = models.DateTimeField(default=timezone.now)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

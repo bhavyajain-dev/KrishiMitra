@@ -1,10 +1,11 @@
 import math
 
+from django.utils import timezone
 from rest_framework import serializers
 from .models import (
     User, Farm, CropPlan, MarketPrice,
     Recommendation, Alert, Expense, Notification,
-    WeatherCache, ChatMessage
+    Sale, WeatherCache, ChatMessage
 )
 
 
@@ -12,6 +13,17 @@ def _finite(value):
     """Reject NaN / Infinity, which pass min/max checks silently."""
     if value is not None and not math.isfinite(value):
         raise serializers.ValidationError("Enter a valid number.")
+    return value
+
+
+def _check_past_date(value):
+    """Money already spent or received: today or earlier, and not a typo year."""
+    today = timezone.localdate()
+    day = timezone.localtime(value).date()
+    if day > today:
+        raise serializers.ValidationError("The date cannot be in the future.")
+    if day.year < 2000:
+        raise serializers.ValidationError("Enter a date after the year 2000.")
     return value
 
 
@@ -189,14 +201,41 @@ class ExpenseSerializer(BaseModelSerializer):
     class Meta:
         model = Expense
         fields = '__all__'
-        read_only_fields = ['owner', 'date', 'created_at', 'updated_at']
+        read_only_fields = ['owner', 'created_at', 'updated_at']
         extra_kwargs = {"amountRs": {"min_value": 0.01, "max_value": 100000000}}
+
+    def validate_date(self, value):
+        return _check_past_date(value)
 
     def validate(self, attrs):
         farm = attrs.get("farm", getattr(self.instance, "farm", None))
         plan = attrs.get("cropPlan", getattr(self.instance, "cropPlan", None))
         if plan is not None and farm is not None and plan.farm_id != farm.id:
             raise serializers.ValidationError({"cropPlan": "This crop plan belongs to a different farm."})
+        return attrs
+
+class SaleSerializer(BaseModelSerializer):
+    class Meta:
+        model = Sale
+        fields = '__all__'
+        # The amount is always quantity x price, never sent by the client.
+        read_only_fields = ['owner', 'amountRs', 'created_at', 'updated_at']
+        extra_kwargs = {
+            "quantityKg": {"min_value": 0.01, "max_value": 10000000},
+            "pricePerQuintalRs": {"min_value": 0.01, "max_value": 10000000},
+        }
+
+    def validate_date(self, value):
+        return _check_past_date(value)
+
+    def validate(self, attrs):
+        farm = attrs.get("farm", getattr(self.instance, "farm", None))
+        plan = attrs.get("cropPlan", getattr(self.instance, "cropPlan", None))
+        if plan is not None and farm is not None and plan.farm_id != farm.id:
+            raise serializers.ValidationError({"cropPlan": "This crop plan belongs to a different farm."})
+        qty = attrs.get("quantityKg", getattr(self.instance, "quantityKg", 0))
+        price = attrs.get("pricePerQuintalRs", getattr(self.instance, "pricePerQuintalRs", 0))
+        attrs["amountRs"] = round(qty / 100 * price, 2)
         return attrs
 
 class NotificationSerializer(BaseModelSerializer):

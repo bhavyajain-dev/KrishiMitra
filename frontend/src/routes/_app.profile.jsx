@@ -5,6 +5,7 @@ import { useState, useEffect } from "react";
 import { Leaf, MapPin, Pencil, Save, Scale, Wind, Lock, LogOut, ShieldCheck, User, KeyRound, Eye, EyeOff } from "lucide-react";
 import { useAppData } from "@/lib/AppDataContext";
 import { PageHeader } from "@/components/app/AppShell";
+import { PreferencesSection, YourDataSection } from "@/components/app/AccountSections";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/_app/profile")({
@@ -42,7 +43,7 @@ const modes = [
 ];
 
 function ProfileSettingsPage() {
-  const { userProfile, farms, token, fetchDashboardData, logout } = useAppData();
+  const { userProfile, farms, token, fetchDashboardData, logout, refreshToken } = useAppData();
   
   // Profile Edit State
   const [mode, setMode] = useState(userProfile?.farmingMode || "moderate");
@@ -154,7 +155,8 @@ function ProfileSettingsPage() {
       });
       const data = await res.json();
       if (res.ok) {
-        toast.success("Password changed successfully!");
+        toast.success("Password changed. Other devices have been signed out.");
+        refreshToken(data.token);
         setPasswordForm({ oldPassword: "", newPassword: "", confirmPassword: "" });
       } else {
         toast.error(data.message || "Failed to change password.");
@@ -238,7 +240,8 @@ function ProfileSettingsPage() {
       setOtpConfirmPassword("");
       setSecurityTab("password");
       setOtpStep("request");
-      fetchDashboardData();
+      // A reset signs out every device, this one included.
+      logout();
     } catch (err) {
       toast.error(err.message || "Invalid or expired verification code.");
     } finally {
@@ -282,7 +285,6 @@ function ProfileSettingsPage() {
                   onChange={(e) => setEditForm({ ...editForm, lastName: e.target.value })}
                   placeholder="Last name"
                   className="rounded-xl border border-input bg-secondary/40 px-3 py-2 text-sm outline-none focus:border-primary/50"
-                  required
                 />
               </form>
             ) : (
@@ -619,11 +621,14 @@ function ProfileSettingsPage() {
           )}
         </section>
 
+        <PreferencesSection />
+        <YourDataSection />
+
         {/* Danger Zone Section */}
         <section className="glass rounded-3xl p-6 sm:p-8 border border-destructive/20 bg-destructive/5">
           <div className="mb-6 flex items-center gap-2">
             <LogOut className="h-5 w-5 text-destructive" />
-            <h2 className="font-display text-lg font-semibold text-destructive">Danger Zone</h2>
+            <h2 className="font-display text-lg font-semibold text-destructive">Sign out</h2>
           </div>
           <p className="mb-6 text-sm text-muted-foreground">
             Sign out of your KrishiMitra account on this device. You will need to log back in to access your farm data.

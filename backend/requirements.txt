@@ -1,22 +1,23 @@
-django<5.1
-djangorestframework
-djangorestframework-simplejwt
-django-cors-headers
-django-apscheduler
-apscheduler<4.0
-python-dotenv
-chromadb
-Pillow
-numpy
-pandas
-
-requests
-google-auth
+# Exact versions, so a deploy installs what was tested.
+Django==5.0.14
+djangorestframework==3.17.2
+djangorestframework-simplejwt==5.5.1
+django-cors-headers==4.9.0
+django-apscheduler==0.7.0
+APScheduler==3.11.3
+python-dotenv==1.2.4
+chromadb==1.5.9
+pillow==12.3.0
+numpy==2.5.3
+pandas==3.0.6
+requests==2.34.2
+google-auth==2.59.1
+# The crop models were trained with this version; do not change one without the other.
 scikit-learn==1.6.1
-joblib
+joblib==1.6.0
 
-# Production Deployment Dependencies
-gunicorn>=22.0.0
-psycopg2-binary>=2.9.9
-dj-database-url>=2.2.0
-whitenoise>=6.6.0
+# Production
+gunicorn==26.2.0
+psycopg2-binary==2.9.13
+dj-database-url==3.1.2
+whitenoise==6.12.0
