@@ -31,9 +31,11 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
       - run: pip install -r requirements.txt
+      - name: Get the trained models (same script as the live server)
+        run: python scripts/download_models.py
       - name: Models and migrations agree
         run: python manage.py makemigrations --check --dry-run
-      - run: python manage.py test krishi_core --parallel 2
+      - run: python manage.py test krishi_core
 
   frontend:
     runs-on: ubuntu-latest
